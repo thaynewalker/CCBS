@@ -461,4 +461,12 @@ struct IntervalInfo {
     double back_t2;
 };
 
+static inline double distance(double x, double y, double x1, double y1){
+    return sqrt(pow(x - x1, 2) + pow(y - y1, 2));
+}
+
+static inline double distance(Node const& a, Node const& b){
+    return distance(a.i, a.j, b.i, b.j);
+}
+
 #endif // STRUCTS_H

@@ -15,7 +15,7 @@
     <agent start_i="5" start_j="1" goal_i="0" goal_j="5"/>
     <agent start_i="5" start_j="2" goal_i="1" goal_j="5"/>
     <log>
-        <summary time="0.00057257399999999996" flowtime="88.74011537017762" makespan="9.8284271247461898"/>
+        <summary time="0.0042604469999999997" flowtime="88.74011537017762" makespan="9.8284271247461898"/>
         <agent number="0">
             <path duration="8.6568542494923797">
                 <section number="0" start_i="4" start_j="8" goal_i="5" goal_j="7" duration="1.4142135623730951"/>

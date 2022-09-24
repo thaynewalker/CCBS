@@ -19,7 +19,7 @@ set( SOURCE_FILES
      map.cpp 
      heuristic.cpp 
      sipp.cpp 
-     mprop.cpp 
+     #mprop.cpp 
      task.cpp
      cbs.cpp 
 	 simplex/columnset.cpp

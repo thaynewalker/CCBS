@@ -78,6 +78,31 @@ double MProp::dist(const Node& a, const Node& b) const
 
 void MProp::find_successors(Node const &curNode, const Map &map, std::vector<Node> &succs, Heuristic const& h_values, Node const &goal, int a) const
 {
+    signed landmark_index(-1);
+    auto nodePtr(&curNode);
+    Node const& currentGoal(goal);
+    while(nodePtr){
+        // get the next landmark (if any)
+        for(unsigned int i = 0; i < landmarks[a].size(); i++)
+        {
+            if (nodePtr->id == landmarks[a][i].id2 &&
+                fequal(nodePtr->g+landmark_costs[a][i], landmarks[a][i].t2) &&
+                nodePtr->parent &&
+                fequal(nodePtr->parent->g, landmarks[a][i].t1) &&
+                nodePtr->parent->id == landmarks[a][i].id1)
+            {
+                landmark_index = i+1;
+                break;
+            }
+        }
+        nodePtr = nodePtr->parent;
+    };
+    double extra_h(0);
+    if(landmark_index != -1 && landmark_index < landmarks[a].size()){
+        currentGoal = landmarks[a][landmark_index];
+        extra_h = landmark_hcosts[a][landmark_index];
+    }
+
     Node newNode;
     std::vector<Node> valid_moves = map.get_valid_moves(curNode.id);
     for(auto move : valid_moves)
@@ -146,6 +171,10 @@ void MProp::find_successors(Node const &curNode, const Map &map, std::vector<Nod
                     h = std::max(h, fabs(h_values.get_value(newNode.id, i) - h_values.get_value(goal.id, i)));
                 }
                 newNode.f = newNode.g + h;
+            }
+            if (newNode.f > currentGoal.t2)
+            {
+                continue;
             }
             succs.push_back(newNode);
         }
@@ -441,6 +470,26 @@ double MProp::check_endpoint(Node start, Node goal)
         return CN_INFINITY;
     else
         return start.g + cost;
+}
+
+void MProp::set_landmark_hcosts(Path const &p, Map const& map, int a)
+{
+    landmark_hcosts[a].resize(landmarks[a].size());
+    // Use the path to determine the landmark h-costs.
+    for (unsigned i(0); i < landmarks[a].size(); ++i)
+    {
+        for (auto const &node : p.nodes)
+        {
+            if (landmarks[a][i].id == node.id &&
+                landmarks[a][i].t1 <= node.g &&
+                landmarks[a][i].t2 >= node.g)
+            {
+                // Question: can we do the differential from node.g? Or must it be from landmark.t2?
+                landmark_hcosts[a][i] = path.nodes.back().g - landmarks[a][i].t2;
+            }
+        }
+        landmark_costs[a][i] = sqrt(pow(map.get_i(landmarks[a][i].id1) - map.get_i(landmarks[a][i].id2), 2) + pow(map.get_j(landmarks[a][i].id1) - map.get_j(landmarks[a][i].id2), 2));
+    }
 }
 
 Path MProp::mutex_propagation(Agent const& agent1, Agent const& agent2, Map const& map, std::list<Constraint> const& cons1, std::list<Constraint> const& cons2, Heuristic &h_values)

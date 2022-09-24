@@ -33,7 +33,10 @@ private:
     void add_move_constraint(Move const& move, int agent_index);
     std::vector<Node> get_endpoints(int node_id, double node_i, double node_j, double t1, double t2);
     double check_endpoint(Node start, Node goal);
+    void set_landmark_hcosts(Path const& path, Map const& map, int a);
 
+    std::array<std::vector<double>,2> landmark_hcosts;
+    std::array<std::vector<double>,2> landmark_costs;
     std::array<Agent,2> agent;
     std::unordered_map<uint64_t, NodePair> close;
     std::list<NodePair> open;

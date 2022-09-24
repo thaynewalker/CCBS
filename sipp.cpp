@@ -11,11 +11,6 @@ void SIPP::clear()
     path.cost = -1;
 }
 
-double SIPP::dist(const Node& a, const Node& b)
-{
-    return std::sqrt(pow(a.i - b.i, 2) + pow(a.j - b.j, 2));
-}
-
 void SIPP::find_successors(Node const& curNode, const Map &map, std::list<Node> &succs, Heuristic &h_values, Node const& goal)
 {
     Node newNode;
@@ -25,7 +20,7 @@ void SIPP::find_successors(Node const& curNode, const Map &map, std::list<Node> 
         newNode.i = move.i;
         newNode.j = move.j;
         newNode.id = move.id;
-        double cost = dist(curNode, newNode);
+        double cost = distance(curNode, newNode);
         newNode.g = curNode.g + cost;
         std::vector<std::pair<double, double>> intervals(0);
         auto colls_it = collision_intervals.find(newNode.id);
@@ -104,7 +99,7 @@ void SIPP::find_successors(Node const& curNode, const Map &map, std::list<Node> 
             }
             else
             {
-                double h = sqrt(pow(goal.i - newNode.i, 2) + pow(goal.j - newNode.j, 2));
+                double h = distance(goal,newNode);//sqrt(pow(goal.i - newNode.i, 2) + pow(goal.j - newNode.j, 2));
                 for(unsigned int i = 0; i < h_values.get_size(); i++) //differential heuristic with pivots placed to agents goals
                 {
                     h = std::max(h, fabs(h_values.get_value(newNode.id, i) - h_values.get_value(goal.id, i)));
@@ -163,10 +158,10 @@ std::vector<Node> const& SIPP::reconstruct_path(Node curNode)
         unsigned int j = i + 1;
         if(j == path.nodes.size())
             break;
-        if(fabs(path.nodes[j].g - path.nodes[i].g - dist(path.nodes[j], path.nodes[i])) > CN_EPSILON)
+        if(fabs(path.nodes[j].g - path.nodes[i].g - distance(path.nodes[j], path.nodes[i])) > CN_EPSILON)
         {
             Node add = path.nodes[i];
-            add.g = path.nodes[j].g - dist(path.nodes[j], path.nodes[i]);
+            add.g = path.nodes[j].g - distance(path.nodes[j], path.nodes[i]);
             path.nodes.emplace(path.nodes.begin() + j, add);
         }
     }
@@ -398,7 +393,7 @@ void SIPP::get_endpoints(int node_id, double node_i, double node_j, double t1, d
 
 double SIPP::check_endpoint(Node start, Node goal)
 {
-    double cost = sqrt(pow(start.i - goal.i, 2) + pow(start.j - goal.j, 2));
+    double cost = distance(start,goal);//sqrt(pow(start.i - goal.i, 2) + pow(start.j - goal.j, 2));
     if(start.g + cost < goal.interval.first)
         start.g = goal.interval.first - cost;
     if(constraints.count({start.id, goal.id}) != 0)
@@ -444,40 +439,54 @@ Path SIPP::find_path(Agent const& agent, const Map &map, std::list<Constraint> c
                     get_endpoints(landmarks[i].id1, map.get_i(landmarks[i].id1), map.get_j(landmarks[i].id1), landmarks[i].t1, landmarks[i].t2, goals);
             }
             if(goals.empty())
+            {
                 return Path();
+            }
             parts = find_partial_path(starts, goals, map, h_values, goals.back().interval.second);
             expanded += int(close.size());
             new_results.clear();
             if(i == 0)
+            {
                 for(unsigned int k = 0; k < parts.size(); k++)
                 {
                     if(parts[k].nodes.empty())
                         continue;
                     new_results.push_back(parts[k]);
                 }
+            }
             for(unsigned int k = 0; k < parts.size(); k++)
-                for(unsigned int j = 0; j < results.size(); j++)
+            {
+                for (unsigned int j = 0; j < results.size(); j++)
                 {
-                    if(parts[k].nodes.empty())
+                    if (parts[k].nodes.empty())
+                    {
                         continue;
-                    if(fabs(parts[k].nodes[0].interval.first - results[j].nodes.back().interval.first) < CN_EPSILON && fabs(parts[k].nodes[0].interval.second - results[j].nodes.back().interval.second) < CN_EPSILON)
+                    }
+                    if (fabs(parts[k].nodes[0].interval.first - results[j].nodes.back().interval.first) < CN_EPSILON && fabs(parts[k].nodes[0].interval.second - results[j].nodes.back().interval.second) < CN_EPSILON)
                     {
                         new_results.push_back(results[j]);
                         append(new_results.back(), parts[k]);
                     }
                 }
+            }
             results = new_results;
             if(results.empty())
+            {
                 return Path();
+            }
             if(i < landmarks.size())
             {
                 starts.clear();
                 for(auto p:results)
+                {
                     starts.push_back(p.nodes.back());
+                }
                 double offset = sqrt(pow(map.get_i(landmarks[i].id1) - map.get_i(landmarks[i].id2), 2) + pow(map.get_j(landmarks[i].id1) - map.get_j(landmarks[i].id2), 2));
                 get_endpoints(landmarks[i].id2, map.get_i(landmarks[i].id2), map.get_j(landmarks[i].id2), landmarks[i].t1 + offset, landmarks[i].t2 + offset, goals);
                 if(goals.empty())
+                {
                     return Path();
+                }
                 new_results.clear();
                 for(unsigned int k = 0; k < goals.size(); k++)
                 {
@@ -496,15 +505,19 @@ Path SIPP::find_path(Agent const& agent, const Map &map, std::list<Constraint> c
                     {
                         goals[k].g = best_g;
                         if(collision_intervals[goals[k].id].empty())
+                        {
                             goals[k].interval.second = CN_INFINITY;
+                        }
                         else
                         {
                             for(auto c:collision_intervals[goals[k].id])
+                            {
                                 if(goals[k].g < c.first)
                                 {
                                     goals[k].interval.second = c.first;
                                     break;
                                 }
+                            }
                         }
                         new_results.push_back(results[best_start_id]);
                         if(goals[k].g - starts[best_start_id].g > offset + CN_EPSILON)
