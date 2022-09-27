@@ -1,11 +1,17 @@
 #ifndef SIPP_H
 #define SIPP_H
 #include "structs.h"
+#include "FPUtil.h"
 #include "map.h"
 #include "heuristic.h"
 #include <unordered_map>
 #include <map>
 #include <set>
+struct cmp
+{
+    bool operator()(Node const &a, Node const &b) const { return fequal(a.f, b.f) ? fgreater(a.g, b.g) : fless(a.f, b.f); }
+};
+
 class SIPP
 {
 public:
@@ -31,7 +37,8 @@ private:
     double check_endpoint(Node start, Node goal);
 
     std::unordered_map<int, Node> close;
-    std::list<Node> open;
+    //std::list<Node> open;
+    std::multiset<Node,cmp> open;
     std::unordered_map<int, std::pair<double, bool>> visited;
     std::map<std::pair<int, int>, std::vector<Move>> constraints;//stores sets of constraints associated with moves
     std::unordered_map<int, std::vector<std::pair<double, double>>> collision_intervals;//stores sets of collision intervals associated with cells

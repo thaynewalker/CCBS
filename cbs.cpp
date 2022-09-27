@@ -53,71 +53,18 @@ bool CBS::init_root(const Map &map, const Task &task)
 
 std::pair<double,double> CBS::conflict_time(Move move1, Move move2) const
 {
-    double startTimeA(move1.t1), endTimeA(move1.t2);
-    double delta = move2.t2 - move1.t1;
-    while(delta > config.precision/2.0)
-    {
-        if(check_conflict(move1, move2))
-        {
-            move1.t1 += delta;
-            move1.t2 += delta;
-        }
-        else
-        {
-            move1.t1 -= delta;
-            move1.t2 -= delta;
-        }
-        if(move1.t1 > move2.t2 + CN_EPSILON)
-        {
-            move1.t1 = move2.t2;
-            move1.t2 = move1.t1 + endTimeA - startTimeA;
-            break;
-        }
-        delta /= 2.0;
-    }
-    if(delta < config.precision/2.0 + CN_EPSILON && check_conflict(move1, move2))
-    {
-        move1.t1 = fmin(move1.t1 + delta*2, move2.t2);
-        move1.t2 = move1.t1 + endTimeA - startTimeA;
-    }
-    return {startTimeA, move1.t1};
+    double m1t1(move1.t1), m1t2(move1.t2), m2t1(move2.t1), m2t2(move2.t2);
+    double m1i1(map->get_i(move1.id1)), m1i2(map->get_i(move1.id2)), m1j1(map->get_j(move1.id1)), m1j2(map->get_j(move1.id2));
+    double m2i1(map->get_i(move2.id1)), m2i2(map->get_i(move2.id2)), m2j1(map->get_j(move2.id1)), m2j2(map->get_j(move2.id2));
+    return Util::conflict_time(m1i1, m1j1, m1i2, m1j2, m1t1, m1t2, m2i1, m2j1, m2i2, m2j2, m2t1, m2t2, config.precision);
 }
 
 bool CBS::check_conflict(Move const& move1, Move const& move2) const
 {
-    double startTimeA(move1.t1), endTimeA(move1.t2), startTimeB(move2.t1), endTimeB(move2.t2);
+    double m1t1(move1.t1), m1t2(move1.t2), m2t1(move2.t1), m2t2(move2.t2);
     double m1i1(map->get_i(move1.id1)), m1i2(map->get_i(move1.id2)), m1j1(map->get_j(move1.id1)), m1j2(map->get_j(move1.id2));
     double m2i1(map->get_i(move2.id1)), m2i2(map->get_i(move2.id2)), m2j1(map->get_j(move2.id1)), m2j2(map->get_j(move2.id2));
-    Vector2D A(m1i1, m1j1);
-    Vector2D B(m2i1, m2j1);
-    Vector2D VA((m1i2 - m1i1)/(move1.t2 - move1.t1), (m1j2 - m1j1)/(move1.t2 - move1.t1));
-    Vector2D VB((m2i2 - m2i1)/(move2.t2 - move2.t1), (m2j2 - m2j1)/(move2.t2 - move2.t1));
-    if(startTimeB > startTimeA)
-    {
-        A += VA*(startTimeB-startTimeA);
-        startTimeA = startTimeB;
-    }
-    else if(startTimeB < startTimeA)
-    {
-        B += VB*(startTimeA - startTimeB);
-        startTimeB = startTimeA;
-    }
-    double r(2*CN_AGENT_SIZE);
-    Vector2D w(B - A);
-    double c(w*w - r*r);
-    if(c < 0)
-        return true;
-
-    Vector2D v(VA - VB);
-    double a(v*v);
-    double b(w*v);
-    double dscr(b*b - a*c);
-    if(dscr - CN_EPSILON < 0)
-        return false;
-    double ctime = (b - sqrt(dscr))/a;
-    if(ctime > -CN_EPSILON && ctime < std::min(endTimeB,endTimeA) - startTimeA + CN_EPSILON)
-        return true;
-    return false;
+    return Util::check_conflict(m1i1, m1j1, m1i2, m1j2, m1t1, m1t2, m2i1, m2j1, m2i2, m2j2, m2t1, m2t2);
 }
 
 Constraint CBS::get_wait_constraint(int agent, Move const& move1, Move const& move2) const
@@ -127,19 +74,19 @@ Constraint CBS::get_wait_constraint(int agent, Move const& move1, Move const& mo
     std::pair<double,double> interval;
     Point point(i2,j2), p0(i0,j0), p1(i1,j1);
     int cls = point.classify(p0, p1);
-    double dist = fabs((i0 - i1)*j2 + (j1 - j0)*i2 + (j0*i1 - i0*j1))/sqrt(pow(i0 - i1, 2) + pow(j0 - j1, 2));
+    double dist = fabs((i0 - i1)*j2 + (j1 - j0)*i2 + (j0*i1 - i0*j1))/Util::distance(i0, j0, i1, j1);
     double da = (i0 - i2)*(i0 - i2) + (j0 - j2)*(j0 - j2);
     double db = (i1 - i2)*(i1 - i2) + (j1 - j2)*(j1 - j2);
-    double ha = sqrt(da - dist*dist);
     double size = sqrt(radius*radius - dist*dist);
     if(cls == 3)
     {
+        double ha = sqrt(da - dist * dist);
         interval.first = move2.t1;
-        interval.second = move2.t1 + (sqrt(radius*radius - dist*dist) - ha);
+        interval.second = move2.t1 + (size - ha);
     }
     else if(cls == 4)
     {
-        interval.first = move2.t2 - sqrt(radius*radius - dist*dist) + sqrt(db - dist*dist);
+        interval.first = move2.t2 - size + sqrt(db - dist*dist);
         interval.second = move2.t2;
     }
     else if(da < radius*radius)
@@ -158,6 +105,7 @@ Constraint CBS::get_wait_constraint(int agent, Move const& move1, Move const& mo
     }
     else
     {
+        double ha = sqrt(da - dist * dist);
         if(db < radius*radius)
         {
             interval.first = move2.t1 + ha - size;
@@ -228,7 +176,7 @@ void CBS::get_conflicts(Move const& move1, Move const& move2, std::vector<Interv
     // conflict_times.reserve(moves.size()); // Really only needs to be called once in the life of the program.
     for (auto const &move : moves)
     {
-        auto d(sqrt(pow(map->get_i(move1.id1) - move.i, 2) + pow(map->get_j(move1.id1) - move.j, 2)));
+        auto d(Util::distance(map->get_i(move1.id1), map->get_j(move1.id1), move.i, move.j));
         if (check_conflict({move1.t1,move1.t1+d,move1.id1,move.id}, move2))
         {
             auto forward(conflict_time({move1.t1,move1.t1+d,move1.id1,move.id},move2));
@@ -818,7 +766,7 @@ Conflict CBS::check_paths(const sPath &pathA, const sPath &pathB)
     auto nodesB = pathB.nodes;
     while(a < nodesA.size() - 1 || b < nodesB.size() - 1)
     {
-        double dist = sqrt(pow(map->get_i(nodesA[a].id) - map->get_i(nodesB[b].id), 2) + pow(map->get_j(nodesA[a].id) - map->get_j(nodesB[b].id), 2)) - CN_EPSILON;
+        double dist = Util::distance(map->get_i(nodesA[a].id), map->get_j(nodesA[a].id), map->get_i(nodesB[b].id), map->get_j(nodesB[b].id)) - CN_EPSILON;
         if(a < nodesA.size() - 1 && b < nodesB.size() - 1) // if both agents have not reached their goals yet
         {
             if(dist < (nodesA[a+1].g - nodesA[a].g) + (nodesB[b+1].g - nodesB[b].g) + CN_AGENT_SIZE*2)

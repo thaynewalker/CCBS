@@ -33,7 +33,13 @@ void MProp::joint_product(const std::array<std::vector<Node>, 2> &v, NodePair co
                 visited.emplace(newNode.hash(map.get_size()), std::make_pair(newNode.g, false));
             }
 
-            s.emplace_back(a, b, parent);
+            auto times(Util::check_conflict(parent->nodes[0].i, parent->nodes[0].j,
+                                            a.i, a.j,
+                                            parent->nodes[0].g, a.g,
+                                            parent->nodes[1].i, parent->nodes[1].j,
+                                            b.i, b.j,
+                                            parent->nodes[0].g, b.g, config.precision));
+            s.emplace_back(a, b, parent, times);
         }
     }
 }
@@ -65,31 +71,28 @@ void MProp::clear()
     {
         collision_intervals[i].clear();
         landmarks[i].clear();
+        landmark_hcosts[i].clear();
+        landmark_costs[i].clear();
         constraints[i].clear();
     }
     visited.clear();
     path.cost = -1;
 }
 
-double MProp::dist(const Node& a, const Node& b) const
-{
-    return std::sqrt(pow(a.i - b.i, 2) + pow(a.j - b.j, 2));
-}
-
 void MProp::find_successors(Node const &curNode, const Map &map, std::vector<Node> &succs, Heuristic const& h_values, Node const &goal, int a) const
 {
-    signed landmark_index(-1);
+    signed landmark_index(landmarks.size()?0:-1); // -1 if no landmarks
     auto nodePtr(&curNode);
-    Node const& currentGoal(goal);
+    Node currentGoal(goal);
     while(nodePtr){
         // get the next landmark (if any)
         for(unsigned int i = 0; i < landmarks[a].size(); i++)
         {
-            if (nodePtr->id == landmarks[a][i].id2 &&
-                fequal(nodePtr->g+landmark_costs[a][i], landmarks[a][i].t2) &&
-                nodePtr->parent &&
-                fequal(nodePtr->parent->g, landmarks[a][i].t1) &&
-                nodePtr->parent->id == landmarks[a][i].id1)
+            if (nodePtr->parent &&
+                nodePtr->parent->id == landmarks[a][i].id1 &&
+                nodePtr->id == landmarks[a][i].id2 &&
+                nodePtr->parent->g - CN_EPSILON < landmarks[a][i].t2 &&
+                landmarks[a][i].t1 - CN_EPSILON < nodePtr->parent->interval.second)
             {
                 landmark_index = i+1;
                 break;
@@ -99,18 +102,42 @@ void MProp::find_successors(Node const &curNode, const Map &map, std::vector<Nod
     };
     double extra_h(0);
     if(landmark_index != -1 && landmark_index < landmarks[a].size()){
-        currentGoal = landmarks[a][landmark_index];
+        currentGoal = Node(landmarks[a][landmark_index].id1,
+                           0, 0,
+                           map.get_i(landmarks[a][landmark_index].id1),
+                           map.get_j(landmarks[a][landmark_index].id1),
+                           nullptr,
+                           landmarks[a][landmark_index].t1,
+                           landmarks[a][landmark_index].t2);
         extra_h = landmark_hcosts[a][landmark_index];
     }
+    // All h-costs are to the landmark, plust the "extra_h" (distance from landmark to final goal).
+    // 1: Agent has not passed through a landmark at the right time yet:
+    //   a. If agent reaches landmark location early, it is allowed to wait at the landmark (exactly the right amt of time)
+    //   b. If agent reaches landmark location on time, it is allowed to perform any move.
+    //   c. If agent reaches landmark location too late, this move is not allowed (prune it).
+    // 2: Agent has passed through a landmark at the right time:
+    //   a. Any move is allowed (including waiting, moving away or coming back).
 
     Node newNode;
     std::vector<Node> valid_moves = map.get_valid_moves(curNode.id);
-    for(auto move : valid_moves)
+    // Arrives at the goal, but too early.
+    // TODO: make sure this is really needed...
+    if(curNode.g + CN_EPSILON < currentGoal.interval.first){
+        valid_moves.emplace_back(curNode);
+        valid_moves.back().interval = {curNode.g,currentGoal.interval.first};
+    }
+    for(auto const& move: valid_moves)
     {
+        double cost = Util::distance(curNode, newNode);
+        if(move.id == currentGoal.id){
+            if(curNode.g + cost - CN_EPSILON > currentGoal.interval.second){
+                continue; // Do not add this successor (it doesn't make the landmark in time
+            }
+        }
         newNode.i = move.i;
         newNode.j = move.j;
         newNode.id = move.id;
-        double cost = dist(curNode, newNode);
         newNode.g = curNode.g + cost;
         std::vector<std::pair<double, double>> intervals;
         auto colls_it = collision_intervals[a].find(newNode.id);
@@ -159,20 +186,20 @@ void MProp::find_successors(Node const &curNode, const Map &map, std::vector<Nod
             {
                 continue;
             }
-            if(goal.id == agent[a].goal_id) //perfect heuristic is known
+            if(currentGoal.id == agent[a].goal_id) //perfect heuristic is known
             {
                 newNode.f = newNode.g + h_values.get_value(newNode.id, agent[a].id);
             }
             else
             {
-                double h = sqrt(pow(goal.i - newNode.i, 2) + pow(goal.j - newNode.j, 2));
-                for(unsigned int i = 0; i < h_values.get_size(); i++) //differential heuristic with pivots placed to agents goals
+                double h = sqrt(pow(currentGoal.i - newNode.i, 2) + pow(currentGoal.j - newNode.j, 2));
+                for(unsigned int i = 0; i < h_values.get_size(); i++) // differential heuristic with pivots placed to agents goals
                 {
-                    h = std::max(h, fabs(h_values.get_value(newNode.id, i) - h_values.get_value(goal.id, i)));
+                    h = std::max(h, fabs(h_values.get_value(newNode.id, i) - h_values.get_value(currentGoal.id, i)));
                 }
-                newNode.f = newNode.g + h;
+                newNode.f = newNode.g + h + extra_h; // Distance to final goal
             }
-            if (newNode.f > currentGoal.t2)
+            if (newNode.f > currentGoal.interval.second)
             {
                 continue;
             }
@@ -188,6 +215,7 @@ NodePair MProp::find_min()
     return min;
 }
 
+// TODO: Why not use binary search???????
 void MProp::add_open(NodePair const& newNode)
 {
     if (open.empty() || open.back().f - CN_EPSILON < newNode.f)
@@ -228,10 +256,10 @@ std::vector<Node> MProp::reconstruct_path(Node curNode)
         unsigned int j = i + 1;
         if(j == path.nodes.size())
             break;
-        if(fabs(path.nodes[j].g - path.nodes[i].g - dist(path.nodes[j], path.nodes[i])) > CN_EPSILON)
+        if(fabs(path.nodes[j].g - path.nodes[i].g - Util::distance(path.nodes[j], path.nodes[i])) > CN_EPSILON)
         {
             Node add = path.nodes[i];
-            add.g = path.nodes[j].g - dist(path.nodes[j], path.nodes[i]);
+            add.g = path.nodes[j].g - Util::distance(path.nodes[j], path.nodes[i]);
             path.nodes.emplace(path.nodes.begin() + j, add);
         }
     }

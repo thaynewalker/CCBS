@@ -60,7 +60,8 @@ struct NodePair
     NodePair const* parent;
     uint64_t id;
     uint64_t hash(int size){return id = nodes[0].hash(size) + 0xffffffff*nodes[1].hash(size);}
-    NodePair(Node const& n1, Node const& n2, NodePair const* _parent = nullptr):nodes({n1,n2}),f(n1.f+n2.f),g(n1.g+n2.g),parent(_parent),id(0){}
+    std::pair<double, double> conflict_interval;
+    NodePair(Node const& n1, Node const& n2, NodePair const* _parent = nullptr, std::pair<double,double> const& conflict_ivl={CN_INFINITY,-CN_INFINITY}):nodes({n1,n2}),f(n1.f+n2.f),g(n1.g+n2.g),parent(_parent),id(0),conflict_interval(conflict_ivl){}
 };
 
 struct Position
@@ -152,8 +153,8 @@ struct Move
         : t1(_t1), t2(_t2), id1(_id1), id2(_id2) {}
     Move(const Move& move) : t1(move.t1), t2(move.t2), id1(move.id1), id2(move.id2) {}
     Move(const Constraint& con) : t1(con.t1), t2(con.t2), id1(con.id1), id2(con.id2) {}
-    Move(Node a, Node b) : t1(a.g), t2(b.g), id1(a.id), id2(b.id) {}
-    Move(sNode a, sNode b): t1(a.g), t2(b.g), id1(a.id), id2(b.id) {}
+    Move(Node const& a, Node const& b) : t1(a.g), t2(b.g), id1(a.id), id2(b.id) {}
+    Move(sNode const& a, sNode const& b): t1(a.g), t2(b.g), id1(a.id), id2(b.id) {}
     bool operator <(const Move& other) const
     {
         if     (id1 < other.id1) return true;
@@ -461,12 +462,22 @@ struct IntervalInfo {
     double back_t2;
 };
 
+namespace Util {
+
 static inline double distance(double x, double y, double x1, double y1){
     return sqrt(pow(x - x1, 2) + pow(y - y1, 2));
 }
 
 static inline double distance(Node const& a, Node const& b){
     return distance(a.i, a.j, b.i, b.j);
+}
+
+bool check_conflict(double m1i1, double m1j1, double m1i2, double m1j2, double m1t1, double m1t2,
+    double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2);
+
+std::pair<double,double> conflict_time(double m1i1, double m1j1, double m1i2, double m1j2, double m1t1, double m1t2,
+    double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2, double precision);
+
 }
 
 #endif // STRUCTS_H

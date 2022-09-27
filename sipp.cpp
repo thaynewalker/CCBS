@@ -20,7 +20,7 @@ void SIPP::find_successors(Node const& curNode, const Map &map, std::list<Node> 
         newNode.i = move.i;
         newNode.j = move.j;
         newNode.id = move.id;
-        double cost = distance(curNode, newNode);
+        double cost = Util::distance(curNode, newNode);
         newNode.g = curNode.g + cost;
         std::vector<std::pair<double, double>> intervals(0);
         auto colls_it = collision_intervals.find(newNode.id);
@@ -99,7 +99,7 @@ void SIPP::find_successors(Node const& curNode, const Map &map, std::list<Node> 
             }
             else
             {
-                double h = distance(goal,newNode);//sqrt(pow(goal.i - newNode.i, 2) + pow(goal.j - newNode.j, 2));
+                double h = Util::distance(goal,newNode);//sqrt(pow(goal.i - newNode.i, 2) + pow(goal.j - newNode.j, 2));
                 for(unsigned int i = 0; i < h_values.get_size(); i++) //differential heuristic with pivots placed to agents goals
                 {
                     h = std::max(h, fabs(h_values.get_value(newNode.id, i) - h_values.get_value(goal.id, i)));
@@ -114,13 +114,14 @@ void SIPP::find_successors(Node const& curNode, const Map &map, std::list<Node> 
 Node SIPP::find_min()
 {
     Node min = *open.begin();
-    open.pop_front();
+    open.erase(open.begin());
     return min;
 }
 
+// TODO: binary search!!!
 void SIPP::add_open(Node const& newNode)
 {
-    if (open.empty() || open.back().f - CN_EPSILON < newNode.f)
+    /*if (open.empty() || open.back().f - CN_EPSILON < newNode.f)
     {
         open.push_back(newNode);
         return;
@@ -139,7 +140,8 @@ void SIPP::add_open(Node const& newNode)
         }
     }
     open.push_back(newNode);
-    return;
+    return;*/
+    open.insert(newNode);
 }
 
 std::vector<Node> const& SIPP::reconstruct_path(Node curNode)
@@ -158,10 +160,10 @@ std::vector<Node> const& SIPP::reconstruct_path(Node curNode)
         unsigned int j = i + 1;
         if(j == path.nodes.size())
             break;
-        if(fabs(path.nodes[j].g - path.nodes[i].g - distance(path.nodes[j], path.nodes[i])) > CN_EPSILON)
+        if(fabs(path.nodes[j].g - path.nodes[i].g - Util::distance(path.nodes[j], path.nodes[i])) > CN_EPSILON)
         {
             Node add = path.nodes[i];
-            add.g = path.nodes[j].g - distance(path.nodes[j], path.nodes[i]);
+            add.g = path.nodes[j].g - Util::distance(path.nodes[j], path.nodes[i]);
             path.nodes.emplace(path.nodes.begin() + j, add);
         }
     }
@@ -284,7 +286,7 @@ std::vector<Path> SIPP::find_partial_path(std::vector<Node> const& starts, std::
     for(auto s:starts)
     {
         s.parent = nullptr;
-        open.push_back(s);
+        open.insert(s);
         visited.emplace(s.hash(map.get_size()), std::make_pair(s.g, false));
     }
     Node curNode;
@@ -393,7 +395,7 @@ void SIPP::get_endpoints(int node_id, double node_i, double node_j, double t1, d
 
 double SIPP::check_endpoint(Node start, Node goal)
 {
-    double cost = distance(start,goal);//sqrt(pow(start.i - goal.i, 2) + pow(start.j - goal.j, 2));
+    double cost = Util::distance(start,goal);//sqrt(pow(start.i - goal.i, 2) + pow(start.j - goal.j, 2));
     if(start.g + cost < goal.interval.first)
         start.g = goal.interval.first - cost;
     if(constraints.count({start.id, goal.id}) != 0)

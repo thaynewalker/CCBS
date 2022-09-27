@@ -21,6 +21,7 @@ set( SOURCE_FILES
      sipp.cpp 
      #mprop.cpp 
      task.cpp
+     structs.cpp
      cbs.cpp 
 	 simplex/columnset.cpp
 	 simplex/constraint.cpp

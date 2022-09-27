@@ -25,7 +25,6 @@ private:
     void append(Path& result, Path const& part);
     void add_open(NodePair const& newNode);
     NodePair find_min();
-    double dist(const Node &a, const Node &b) const;
     std::vector<Node> reconstruct_path(Node curNode);
     void make_constraints(std::list<Constraint> &cons, int agent_index);
     void clear();
