@@ -11,30 +11,43 @@ int main(int argc, const char *argv[])
     {
         Config config;
         if(argc > 3)
+        {
             config.getConfig(argv[3]);
+        }
+        int k(-1);
+        if (argc > 4)
+        {
+            k = atoi(argv[4]);
+        }
         Map map = Map(config.agent_size, config.connectdness);
         map.get_map(argv[1]);
         Task task;
-        task.get_task(argv[2]);
+        task.get_task(argv[2],k);
         if(map.is_roadmap())
             task.make_ij(map);
         else
             task.make_ids(map.get_width());
         CBS cbs;
         Solution solution = cbs.find_solution(map, task, config);
-        XML_logger logger;
+        //XML_logger logger;
         auto found = solution.found?"true":"false";
-        std::cout<< "Soulution found: " << found << "\nRuntime: "<<solution.time.count() << "\nMakespan: " << solution.makespan << "\nFlowtime: " << solution.flowtime<< "\nInitial Cost: "<<solution.init_cost<< "\nCollision Checking Time: " << solution.check_time
+        std::cout<< "Agents: " << solution.paths.size() << "\nSoulution found: " << found << "\nRuntime: "<<solution.time.count() << "\nMakespan: " << solution.makespan << "\nFlowtime: " << solution.flowtime<< "\nInitial Cost: "<<solution.init_cost<< "\nCollision Checking Time: " << solution.check_time
              << "\nHL expanded: " << solution.high_level_expanded << "\nLL searches: " << solution.low_level_expansions << "\nLL expanded(avg): " << solution.low_level_expanded << std::endl;
 
-        logger.get_log(argv[2]);
-        logger.write_to_log_summary(solution);
-        logger.write_to_log_path(solution, map);
-        logger.save_log();
+        //logger.get_log(argv[2]);
+        //logger.write_to_log_summary(solution);
+        //logger.write_to_log_path(solution, map);
+        //logger.save_log();
+        if(solution.found){
+            return 0;
+        }else{
+            return 1; // Signifies failure to find in time limit
+        }
     }
     else
     {
         std::cout<<"Error! Not enough input parameters are specified!\n";
+        return -1; // config error
     }
     return 0;
 }

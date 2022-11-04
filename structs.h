@@ -7,6 +7,8 @@
 #include <iostream>
 #include <chrono>
 #include "const.h"
+#include "FPUtil.h"
+#include "PrintUtils.h"
 #include <memory>
 #include <set>
 #include <iterator>
@@ -17,6 +19,9 @@
 #include <boost/multi_index/composite_key.hpp>
 using boost::multi_index_container;
 using namespace boost::multi_index;
+
+typedef std::pair<double, double> Interval;
+typedef std::deque<std::pair<double, double>> Intervals;
 
 struct Agent
 {
@@ -41,15 +46,26 @@ struct Node
 {
     int     id;
     double  f, g, i, j;
-    Node*   parent;
-    std::pair<double, double> interval;
+    Node const*   parent;
+    Interval interval;
     int interval_id;
-    int hash(int size){return id+interval_id*size;}
+    int hash(int size)const{return id+interval_id*size;}
     Node(int _id = -1, double _f = -1, double _g = -1, double _i = -1, double _j = -1, Node* _parent = nullptr, double begin = -1, double end = -1)
         :id(_id), f(_f), g(_g), i(_i), j(_j), parent(_parent), interval(std::make_pair(begin, end)) {interval_id = 0;}
     bool operator <(const Node& other) const //required for heuristic calculation
     {
         return this->g < other.g;
+    }
+    bool operator ==(Node const& other) const{
+        return id == other.id && fequal(g,other.g);
+    }
+    bool operator !=(Node const& other) const{
+        return id != other.id || !fequal(g,other.g);
+    }
+    friend std::ostream& operator <<(std::ostream& os, const Node& n)
+    {
+        os << "<Node id="<<n.id<<" g=" << n.g << " f=" << n.f <<'>';
+        return os;
     }
 };
 
@@ -59,9 +75,23 @@ struct NodePair
     double f, g;
     NodePair const* parent;
     uint64_t id;
-    uint64_t hash(int size){return id = nodes[0].hash(size) + 0xffffffff*nodes[1].hash(size);}
-    std::pair<double, double> conflict_interval;
-    NodePair(Node const& n1, Node const& n2, NodePair const* _parent = nullptr, std::pair<double,double> const& conflict_ivl={CN_INFINITY,-CN_INFINITY}):nodes({n1,n2}),f(n1.f+n2.f),g(n1.g+n2.g),parent(_parent),id(0),conflict_interval(conflict_ivl){}
+    uint64_t hash(int size)const{return nodes[0].hash(size) + 0xffffffff * uint64_t(nodes[1].hash(size)) + 0x1000000000000000 * uint64_t(feasible);}
+    std::array<Interval,2> conflict_intervals;
+    bool feasible;
+    NodePair(Node const &n1,
+             Node const &n2,
+             NodePair const *_parent = nullptr,
+             std::array<Interval, 2> const &conflict_ivls = {std::make_pair(CN_INFINITY, -CN_INFINITY), std::make_pair(CN_INFINITY, -CN_INFINITY)},
+             bool f = true) : nodes({n1, n2}), f(n1.f + n2.f), g(n1.g + n2.g),
+             parent(_parent), 
+             id(n1.id + 0xffffffff*uint64_t(n2.id)), conflict_intervals(conflict_ivls), feasible(f) {}
+    bool operator==(NodePair const &other) const
+    {
+        return nodes[0] == other.nodes[0] && nodes[1] == other.nodes[1];
+    }
+    bool operator !=(NodePair const& other) const{
+        return nodes[0] != other.nodes[0] || nodes[1] != other.nodes[1];
+    }
 };
 
 struct Position
@@ -119,8 +149,17 @@ struct sPath
         expanded = path.expanded;
         nodes.clear();
         for(auto n:path.nodes)
-            nodes.push_back(sNode(n));
+            nodes.emplace_back(n);
         return *this;
+    }
+    friend std::ostream& operator <<(std::ostream& os, const sPath& path)
+    {
+        os << "<Path cost="<<path.cost<<" nodes=";
+        for(auto const& p:path.nodes){
+            os << p.id << '@' << p.g << ',';
+        }
+        os<<'>';
+        return os;
     }
 };
 
@@ -135,12 +174,29 @@ struct Constraint
         : agent(_agent), t1(_t1), t2(_t2), id1(_id1), id2(_id2), positive(_positive) {}
     friend std::ostream& operator <<(std::ostream& os, const Constraint& con)
     {
-        os<<con.agent<<" "<<con.t1<<" "<<con.t2<<" \n";//<<con.i1<<" "<<con.j1<<" "<<con.i2<<" "<<con.j2<<"\n";
+        os<<"<CON: a=" << con.agent<<" t1="<<con.t1<<" t2="<<con.t2<<" id1="<<con.id1<<" id2="<<con.id2<<" pos="<<con.positive<<'>';
         return os;
     }
     bool operator <(const Constraint& other) const
     {
         return t1 < other.t1;
+    }
+};
+
+struct CostConstraint
+{
+    int agent;
+    double ub;
+    CostConstraint(int _agent = -1, double _ub = CN_INFINITY)
+        : agent(_agent), ub(_ub) {}
+    friend std::ostream& operator <<(std::ostream& os, const CostConstraint& con)
+    {
+        os<<"<CostCON: a=" << con.agent<<" ub="<<con.ub<<'>';
+        return os;
+    }
+    bool operator <(const CostConstraint& other) const
+    {
+        return ub < other.ub;
     }
 };
 
@@ -151,7 +207,7 @@ struct Move
     int id1, id2;
     Move(double _t1 = -1, double _t2 = -1, int _id1 = -1, int _id2 = -1)
         : t1(_t1), t2(_t2), id1(_id1), id2(_id2) {}
-    Move(const Move& move) : t1(move.t1), t2(move.t2), id1(move.id1), id2(move.id2) {}
+    //Move(const Move& move) : t1(move.t1), t2(move.t2), id1(move.id1), id2(move.id2) {}
     Move(const Constraint& con) : t1(con.t1), t2(con.t2), id1(con.id1), id2(con.id2) {}
     Move(Node const& a, Node const& b) : t1(a.g), t2(b.g), id1(a.id), id2(b.id) {}
     Move(sNode const& a, sNode const& b): t1(a.g), t2(b.g), id1(a.id), id2(b.id) {}
@@ -161,6 +217,11 @@ struct Move
         else if(id1 > other.id1) return false;
         else if(id2 < other.id2) return true;
         else return false;
+    }
+    friend std::ostream& operator <<(std::ostream& os, const Move& move)
+    {
+        os << "<Move id1="<<move.id1<<" id2="<<move.id2<<" t1="<< move.t1 << " t2="<<move.t2<<'>';
+        return os;
     }
 };
 
@@ -187,6 +248,11 @@ struct Conflict
     {
         return this->overcost < other.overcost;
     }
+    friend std::ostream& operator <<(std::ostream& os, const Conflict& c)
+    {
+        os << "<Conflict: a1=" << c.agent1 << " move1=" << c.move1 << "a2=" << c.agent2 << " move2=" << c.move2 << " t=" << c.t <<">";
+        return os;
+    }
 };
 
 struct CBS_Node
@@ -195,6 +261,7 @@ struct CBS_Node
     CBS_Node* parent;
     std::list<Constraint> constraints;
     Constraint positive_constraint;
+    CostConstraint cost_constraint;
     int id;
     std::string id_str;
     double cost;
@@ -221,6 +288,26 @@ struct CBS_Node
         conflicts.clear();
         semicard_conflicts.clear();
         cardinal_conflicts.clear();
+    }
+    std::vector<sPath> get_paths(int size) const
+    {
+        CBS_Node const* node(this); 
+        std::vector<sPath> lpaths(size);
+        while(node->parent != nullptr)
+        {
+            if(node->paths.begin()->agentID > -1 && node->paths.begin()->agentID < size && lpaths.at(node->paths.begin()->agentID).nodes.empty())
+                lpaths.at(node->paths.begin()->agentID) = *node->paths.begin();
+            node = node->parent;
+        }
+        for(unsigned int i = 0; i < node->paths.size(); i++)
+            if(lpaths.at(i).nodes.empty())
+                lpaths.at(i) = node->paths.at(i);
+        return lpaths;
+    }
+    friend std::ostream& operator <<(std::ostream& os, const CBS_Node& node)
+    {
+        os << "<CBS_Node: " << node.id_str << " f/g=" << node.cost << " h=" << node.h << " paths=" << node.get_paths(2) << " cons=" << node.constraints <<">";
+        return os;
     }
 
 };
@@ -367,18 +454,18 @@ public:
             focal.insert(Focal_Elem(it->id, it->conflicts_num, it->cons_num, it->cost));
     }
 
-    std::vector<sPath> get_paths(CBS_Node node, int size)
+    std::vector<sPath> get_paths(CBS_Node const* node, int size)
     {
         std::vector<sPath> paths(size);
-        while(node.parent != nullptr)
+        while(node->parent != nullptr)
         {
-            if(paths.at(node.paths.begin()->agentID).nodes.empty())
-                paths.at(node.paths.begin()->agentID) = *node.paths.begin();
-            node = *node.parent;
+            if(paths.at(node->paths.begin()->agentID).nodes.empty())
+                paths.at(node->paths.begin()->agentID) = *node->paths.begin();
+            node = node->parent;
         }
-        for(unsigned int i = 0; i < node.paths.size(); i++)
+        for(unsigned int i = 0; i < node->paths.size(); i++)
             if(paths.at(i).nodes.empty())
-                paths.at(i) = node.paths.at(i);
+                paths.at(i) = node->paths.at(i);
         return paths;
     }
 
@@ -473,11 +560,59 @@ static inline double distance(Node const& a, Node const& b){
 }
 
 bool check_conflict(double m1i1, double m1j1, double m1i2, double m1j2, double m1t1, double m1t2,
-    double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2);
+    double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2, double precision=CN_PRECISION);
+bool time_of_conflict(double& ctime, double m1i1, double m1j1, double m1i2, double m1j2, double m1t1, double m1t2,
+    double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2, double precision=CN_PRECISION);
 
-std::pair<double,double> conflict_time(double m1i1, double m1j1, double m1i2, double m1j2, double m1t1, double m1t2,
-    double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2, double precision);
+Interval safe_time(double m1i1, double m1j1, double m1i2, double m1j2, double m1t1, double m1t2,
+    double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2, double precision=CN_PRECISION);
+Interval conflict_time(double m1i1, double m1j1, double m1i2, double m1j2, double m1t1, double m1t2,
+    double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2, double precision=CN_PRECISION);
 
 }
+
+struct IntervalSet
+{
+    IntervalSet(){}
+    IntervalSet(Intervals const& ivls):intervals(ivls){}
+    IntervalSet(IntervalSet const& ivls):intervals(ivls.intervals){}
+
+    void operator+=(Interval const& ivl);
+    void operator+=(Intervals const& ivl);
+    void operator+=(IntervalSet const& ivls){*this += ivls.intervals;}
+    IntervalSet operator+(Interval const& ivls)const;
+    IntervalSet operator+(Intervals const& ivls)const;
+    IntervalSet operator+(IntervalSet const &ivls)const{ return IntervalSet(*this + ivls.intervals); }
+    void operator-=(Interval const& ivl);
+    void operator-=(Intervals const& ivls);
+    void operator-=(IntervalSet const& ivls){*this -= ivls.intervals;}
+    IntervalSet operator-(Interval const& ivl)const;
+    IntervalSet operator-(Intervals const& ivls)const;
+    IntervalSet operator-(IntervalSet const& ivls)const{ return IntervalSet(*this - ivls.intervals); }
+    Intervals intervals;
+};
+
+struct IntervalMap
+{
+    void get(double f, Intervals& ivls);
+    inline Intervals get(double f){
+        uint64_t ix(f / CN_EPSILON);
+        return (unsafe_intervals[ix] - safe_intervals[ix]).intervals;
+    }
+    void compute(std::map<double,Intervals>& valid_ivls){
+        for(auto const& ivl:unsafe_intervals){
+            valid_ivls[to_f(ivl.first)] = std::move((unsafe_intervals[ivl.first] - safe_intervals[ivl.first]).intervals);
+            //get(f,valid_ivls[f]);
+        }
+    }
+    static inline uint64_t to_index(double f){return f / CN_EPSILON;}
+    static inline double to_f(uint64_t ix){return double(ix) * CN_EPSILON;}
+    void add_interval(Interval const& ivl, Intervals& ivls);
+    void add_unsafe(double f, Interval const& ivl);
+    void add_safe(double f, Interval const& ivl);
+    std::map<uint64_t,IntervalSet> unsafe_intervals;
+    std::map<uint64_t,IntervalSet> safe_intervals;
+
+};
 
 #endif // STRUCTS_H

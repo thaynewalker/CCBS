@@ -7,8 +7,10 @@ find_package(Boost COMPONENTS multi_index)
 include_directories( ${Boost_INCLUDE_DIRS} )
 include_directories( "." )
 
-#set( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11 -O2 -Wall -Wextra" )
-set( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11 -g -Wall -Wextra" )
+#set( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17 -O2 -Wall -Wextra" )
+#set( CMAKE_CXX_COMPILER  "/usr/bin/g++-9")
+#set( CMAKE_C_COMPILER  "/usr/bin/gcc-9")
+set( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17 -Wall -Wextra -g" )
 set( CMAKE_EXE_LINKER_FLAGS "-static -static-libgcc -static-libstdc++" )
 
 set( SOURCE_FILES 
@@ -19,16 +21,16 @@ set( SOURCE_FILES
      map.cpp 
      heuristic.cpp 
      sipp.cpp 
-     #mprop.cpp 
+     mprop.cpp 
      task.cpp
      structs.cpp
      cbs.cpp 
-	 simplex/columnset.cpp
-	 simplex/constraint.cpp
-	 simplex/matrix.cpp
-	 simplex/objectivefunction.cpp
-	 simplex/simplex.cpp
-	 simplex/variable.cpp)
+	simplex/columnset.cpp
+	simplex/constraint.cpp
+	simplex/matrix.cpp
+	simplex/objectivefunction.cpp
+	simplex/simplex.cpp
+	simplex/variable.cpp)
 
 set( HEADER_FILES 
      const.h  
@@ -58,5 +60,7 @@ set( HEADER_FILES
 	 simplex/simplexexceptions.h
 	 simplex/sizemismatchexception.h
 	 simplex/variable.h)
+
+add_subdirectory(test)
 
 add_executable( CCBS ${SOURCE_FILES} ${HEADER_FILES} )

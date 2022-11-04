@@ -1,45 +1,327 @@
 #include "mprop.h"
 #include "FPUtil.h"
+#include <iomanip>
+static const std::array<std::pair<double, double>, 2> nc = {std::make_pair(CN_INFINITY, -CN_INFINITY), std::make_pair(CN_INFINITY, -CN_INFINITY)};
 
-void MProp::joint_product(const std::array<std::vector<Node>, 2> &v, NodePair const* parent, Map const& map, std::vector<NodePair> &s)
+uint64_t hash(Node const &a, Node const &b, int size)
 {
-    s.reserve(v[0].size() * v[1].size());
-    for (auto const &a : v[0])
+    return a.id * size + b.id;
+}
+
+uint64_t to_discrete(double v)
+{
+    return v / CN_PRECISION;
+}
+
+double from_discrete(uint64_t a)
+{
+    return double(a) * CN_PRECISION;
+}
+
+void MProp::joint_product(std::array<std::vector<Node>, 2> &v, NodePair const* parent, Map const& map, std::vector<NodePair> &s, NodePair const& goal)
+{
+    for(auto& id:ids[1])
     {
-        for (auto const &b : v[1])
+      id.clear();
+    }
+    s.reserve(v[0].size() * v[1].size());
+    static std::vector<std::vector<std::array<std::pair<double,double>,2>>> unsafeTimes1;  // indexed by individual pos
+    unsafeTimes1.resize(v[0].size());
+
+    Node const* parentA(&parent->nodes[0]);
+    while (parentA->parent && parentA->parent == v[0][0].parent)
+    {
+        parentA = parentA->parent;
+    }
+
+    Node const* parentB(&parent->nodes[1]);
+    while (parentB->parent && parentB->parent == v[1][0].parent)
+    {
+        parentB = parentB->parent;
+    }
+
+    // First loop - find conflicts and wait times.
+    auto sz1(v[0].size());
+    auto sz2(v[1].size());
+    unsigned i(0);
+    for (;i < sz1;++i)
+    {
+        unsafeTimes1[i].resize(0);
+        for (unsigned j(0); j < sz2; ++j)
         {
-            NodePair newNode(a, b, parent);
-            auto it = visited.find(newNode.hash(map.get_size()));
-            if(it != visited.end())
+            /*if (fgreater(parentB->g, v[0][i].g) || fless(v[1][j].g, parentA->g))
             {
-                if(it->second.second)
+                unsafeTimes1[i].push_back(nc); // filler
+                continue;
+            }*/
+            auto a_time(parentA->id == goal.nodes[0].id &&
+                                v[0][i].id == goal.nodes[0].id
+                            ? CN_INFINITY
+                            : v[0][i].g);
+            auto b_time(parentB->id == goal.nodes[1].id &&
+                                v[1][j].id == goal.nodes[1].id
+                            ? CN_INFINITY
+                            : v[1][j].g);
+            if (parent->feasible)
+            {
+                auto times(Util::conflict_time(parentA->i, parentA->j,
+                                               v[0][i].i, v[0][i].j,
+                                               parentA->g, a_time,
+                                               parentB->i, parentB->j,
+                                               v[1][j].i, v[1][j].j,
+                                               parentB->g, b_time, precision));
+                auto times2(Util::conflict_time(parentB->i, parentB->j,
+                                                v[1][j].i, v[1][j].j,
+                                                parentB->g, b_time,
+                                                parentA->i, parentA->j,
+                                                v[0][i].i, v[0][i].j,
+                                                parentA->g, a_time, precision));
+                //times.first = -times2.second;
+                //times2.first = -times.second;
+                if (times.first != CN_INFINITY)
                 {
+                    //  Add wait actions too
+                    if(fleq(parentA->g, parent->nodes[1].g) && !this->conf_ivls_contains(times.second, parentA->id, 0))
+                    {
+                        auto a1(*parentA); // Wait at the parent
+                        a1.interval = times;
+                        a1.f += times.second-a1.g;
+                        a1.g = times.second;
+                        a1.parent = parentA;
+                        a1.interval_id = conf_ivls[0][parentA->id].size();
+                        conf_ivls[0][parentA->id].emplace_back(a1.g);
+                        v[0].push_back(a1);
+                    }
+                    if(fleq(parentB->g, parent->nodes[0].g) && !this->conf_ivls_contains(times2.second, parentB->id, 1))
+                    {
+                        auto b1(*parentB); // Wait at the parent
+                        b1.interval = times2;
+                        b1.f += times2.second - b1.g;
+                        b1.g = times2.second;
+                        b1.parent = parentB;
+                        b1.interval_id = conf_ivls[1][parentB->id].size();
+                        conf_ivls[1][parentB->id].emplace_back(b1.g);
+                        v[1].push_back(b1);
+                    }
+                }
+                unsafeTimes1[i].push_back({{times,times2}});
+                if (!this->conf_ivls_contains(a_time, v[0][i].id, 0))
+                {
+                    conf_ivls[0][v[0][i].id].emplace_back(a_time);
+                }
+                if (!this->conf_ivls_contains(b_time, v[1][j].id, 1))
+                {
+                    conf_ivls[1][v[1][j].id].emplace_back(b_time);
+                }
+                v[0][i].interval_id =(std::find(conf_ivls[0][v[0][i].id].begin(), conf_ivls[0][v[0][i].id].end(), a_time) - conf_ivls[0][v[0][i].id].begin());
+                v[1][j].interval_id=(std::find(conf_ivls[1][v[1][j].id].begin(), conf_ivls[1][v[1][j].id].end(), b_time)-conf_ivls[1][v[1][j].id].begin());
+            }
+            else
+            {
+                v[0][i].interval_id=(std::find(conf_ivls[0][v[0][i].id].begin(), conf_ivls[0][v[0][i].id].end(), a_time) - conf_ivls[0][v[0][i].id].begin());
+                v[1][j].interval_id=(std::find(conf_ivls[1][v[1][j].id].begin(), conf_ivls[1][v[1][j].id].end(), b_time)-conf_ivls[1][v[1][j].id].begin());
+                // Use an offsetted unsafe time from the parent
+                auto ut(parent->conflict_intervals);
+                ut[0].first += v[0][i].g - parentA->g;
+                ut[0].second += v[0][i].g - parentA->g;
+                ut[1].first += v[1][j].g - parentB->g;
+                ut[1].second += v[1][j].g - parentB->g;
+                unsafeTimes1[i].push_back(ut);
+            }
+        }
+    }
+
+    ids[0].resize(v[0].size());
+    ids[1].resize(v[1].size());
+    i = 0;
+    unsigned k(0);
+    for (auto const &aa : v[0])
+    {
+        Node const *a(&aa);
+        std::cout << a->id << " g" << a->g << '\n';
+        ids[0][i].clear();
+        unsigned j(0);
+        for (auto const &bb : v[1])
+        {
+            auto a_time(parentA->id == goal.nodes[0].id &&
+                                v[0][i].id == goal.nodes[0].id
+                            ? CN_INFINITY
+                            : v[0][i].g);
+            auto b_time(parentB->id == goal.nodes[1].id &&
+                                v[1][j].id == goal.nodes[1].id
+                            ? CN_INFINITY
+                            : v[1][j].g);
+            Node const *b(&bb);
+            Node const *a_tmp(nullptr);
+            Node const *a_parent_tmp(nullptr);
+            Node const *b_parent_tmp(nullptr);
+            if (fless(a_time, parentB->g))
+            {
+                // Backtrack b
+                b = parentB;
+                if (parentB->parent)
+                {
+                    b_parent_tmp = parentB;
+                    parentB = parentB->parent;
+                }
+            }
+            else if (fless(b_time, parentA->g))
+            {
+                // Backtrack a
+                a_tmp = a;
+                a = parentA;
+                if (parentA->parent)
+                {
+                    a_parent_tmp = parentA;
+                    parentA = parentA->parent;
+                }
+            }
+            auto ut(nc);
+            std::cout << "  " << b->id << " g" << b->g << '\n';
+            if (unsafeTimes1.size() > i && unsafeTimes1[i].size() > j)
+            {
+                ut = unsafeTimes1[i][j];
+            }
+            else
+            {
+                if (Util::check_conflict(parentB->i, parentB->j,
+                                         b->i, b->j,
+                                         parentB->g, b_time,
+                                         parentA->i, parentA->j,
+                                         a->i, a->j,
+                                         parentA->g, a_time))
+                {
+                    ++j;
+                    if (b_parent_tmp)
+                    {
+                        parentB = b_parent_tmp;
+                    }
+                    if (a_parent_tmp)
+                    {
+                        parentA = a_parent_tmp;
+                    }
+                    if (a_tmp)
+                    {
+                        a = a_tmp;
+                    }
                     continue;
                 }
             }
-            if(it != visited.end())
+            s.emplace_back(*a, *b, parent, ut, parent->feasible && fequal(ut[0].second, -CN_INFINITY));
+            auto h(s.back().hash(map.get_size()));
+            auto it = visited.find(h);
+            std::cout << s.back().nodes[0] << ' ' << s.back().nodes[1] << " hash=" << h << ' ' << s.back().feasible << '\n';
+            if (it != visited.end())
             {
-                if(it->second.first - CN_EPSILON < newNode.g)
+                if (it->second.second)
                 {
+                    // Closed
+                    s.pop_back();
+                    ++j;
+                    if (b_parent_tmp)
+                    {
+                        parentB = b_parent_tmp;
+                    }
+                    if (a_parent_tmp)
+                    {
+                        parentA = a_parent_tmp;
+                    }
+                    if (a_tmp)
+                    {
+                        a = a_tmp;
+                    }
+                    continue;
+                }
+                else if (it->second.first - CN_EPSILON < s.back().g)
+                {
+                    // G-cost is too large
+                    s.pop_back();
+                    ++j;
+                    if (b_parent_tmp)
+                    {
+                        parentB = b_parent_tmp;
+                    }
+                    if (a_parent_tmp)
+                    {
+                        parentA = a_parent_tmp;
+                    }
+                    if (a_tmp)
+                    {
+                        a = a_tmp;
+                    }
                     continue;
                 }
                 else
                 {
-                    it->second.first = newNode.g;
+                    it->second.first = s.back().g;
                 }
             }
             else
             {
-                visited.emplace(newNode.hash(map.get_size()), std::make_pair(newNode.g, false));
+                visited.emplace(s.back().hash(map.get_size()), std::make_pair(s.back().g, false));
+            }
+            ids[0][i].emplace(b->f, k);
+            ids[1][j].emplace(a->f, k);
+
+            ++j;
+            ++k;
+
+            if(fgreater(s.back().g, CN_INFINITY) && s.back().parent){
+                s.back().g = std::min(s.back().parent->nodes[0].g + s.back().nodes[1].g,
+                                      s.back().parent->nodes[1].g + s.back().nodes[0].g);
             }
 
-            auto times(Util::check_conflict(parent->nodes[0].i, parent->nodes[0].j,
-                                            a.i, a.j,
-                                            parent->nodes[0].g, a.g,
-                                            parent->nodes[1].i, parent->nodes[1].j,
-                                            b.i, b.j,
-                                            parent->nodes[0].g, b.g, config.precision));
-            s.emplace_back(a, b, parent, times);
+            assert(s.size()==k);
+            if (b_parent_tmp)
+            {
+                parentB = b_parent_tmp;
+            }
+            if (a_parent_tmp)
+            {
+                parentA = a_parent_tmp;
+            }
+            if (a_tmp)
+            {
+                a = a_tmp;
+            }
+        }
+        ++i;
+    }
+    k = 0;
+    for (unsigned i(0); i < 2; ++i) // Agent num
+    {
+        unsigned other(i?0:1);
+        for (unsigned a(0); a < ids[i].size(); ++a) // Action num
+        {
+            std::cout << "agent" << i << "action["<<a<<"] " << v[i][a] << "\n";
+            if (ids[i][a].empty())
+            {
+                // std::cout << "Empty\n";
+                continue;
+            }
+            auto const& p(i?*parentB:*parentA);
+            auto const& op(i?*parentA:*parentB);
+            auto h(hash(p,v[i][a],map.get_size()));
+            auto ivl(ivix[i].find(h));
+            // This is a new interval
+            if (ivl == ivix[i].end())
+            {
+                ivix[i][h] = intervals[i].size();
+                intervals[i].resize(intervals[i].size()+1);
+                intervals[i].back().second = Move(p,v[i][a]);
+                ivl = ivix[i].find(h);
+            }
+            auto &val(intervals[i][ivl->second]);
+            for (auto const &id : ids[i][a])
+            {
+                if(s[id.second].feasible){
+                    val.first.add_safe(id.first, std::make_pair(p.g,p.g+CN_EPSILON*2.0));//s[id.second].nodes[i].g));
+                }
+                else
+                {
+                    val.first.add_unsafe(id.first, s[id.second].conflict_intervals[i]);
+                }
+            }
         }
     }
 }
@@ -48,19 +330,33 @@ void MProp::joint_successors(NodePair const& node, Map const& map, std::vector<N
 {
     static std::array<std::vector<Node>,2> succs;
     succs[0].clear(); succs[1].clear();
-    auto sd(std::min(node.nodes[0].j, node.nodes[1].j));
-    for (int i(0); i < 2; ++i)
+    if(fleq(node.nodes[0].g, node.nodes[1].g) || (goal.nodes[1].id == node.nodes[1].id))// && fequal(node.nodes[0].g, CN_INFINITY-CN_EPSILON*2)))
     {
-        if (fequal(sd, node.nodes[i].j))
+        find_successors(node.nodes[0], map, succs[0], h_values, goal.nodes[0], 0);
+        /*if (goal.nodes[0].id == succs[0].back().id&&goal.nodes[0].id == node.nodes[0].id)
         {
-            find_successors(node.nodes[i], map, succs[i], h_values, goal.nodes[i], i);
-        }
-        else
-        {
-            succs[i].push_back(node.nodes[i]);
-        }
+            succs[0].back().g = CN_INFINITY-CN_EPSILON*2;
+        }*/
     }
-    joint_product(succs, &node, map, s);
+    else //if(goal.nodes[0].id != node.nodes[0].id)
+    {
+        succs[0].push_back(node.nodes[0]);
+    }
+
+    if(fleq(node.nodes[1].g, node.nodes[0].g) || (goal.nodes[0].id == node.nodes[0].id))// && fequal(node.nodes[1].g, CN_INFINITY-CN_EPSILON*2)))
+    {
+        find_successors(node.nodes[1], map, succs[1], h_values, goal.nodes[1], 1);
+        /*if (goal.nodes[1].id == succs[1].back().id&&goal.nodes[1].id == node.nodes[1].id)
+        {
+            succs[1].back().g = CN_INFINITY-CN_EPSILON*2;
+        }*/
+    }
+    else //if(goal.nodes[1].id != node.nodes[1].id)
+    {
+        succs[1].push_back(node.nodes[1]);
+    }
+    
+    joint_product(succs, &node, map, s, goal);
 }
 
 void MProp::clear()
@@ -74,42 +370,51 @@ void MProp::clear()
         landmark_hcosts[i].clear();
         landmark_costs[i].clear();
         constraints[i].clear();
+        conf_ivls[i].clear();
+        ids[i].clear();
     }
     visited.clear();
+    //intervals[0].push_back({{0,CN_INFINITY,CN_INFINITY,0,0}, Move()});
+    //intervals[1].push_back({{0,CN_INFINITY,CN_INFINITY,0,0}, Move()});
     path.cost = -1;
 }
 
 void MProp::find_successors(Node const &curNode, const Map &map, std::vector<Node> &succs, Heuristic const& h_values, Node const &goal, int a) const
 {
-    signed landmark_index(landmarks.size()?0:-1); // -1 if no landmarks
+    signed landmark_index(landmarks[a].size()?0:-1); // -1 if no landmarks
     auto nodePtr(&curNode);
     Node currentGoal(goal);
-    while(nodePtr){
-        // get the next landmark (if any)
-        for(unsigned int i = 0; i < landmarks[a].size(); i++)
-        {
-            if (nodePtr->parent &&
-                nodePtr->parent->id == landmarks[a][i].id1 &&
-                nodePtr->id == landmarks[a][i].id2 &&
-                nodePtr->parent->g - CN_EPSILON < landmarks[a][i].t2 &&
-                landmarks[a][i].t1 - CN_EPSILON < nodePtr->parent->interval.second)
-            {
-                landmark_index = i+1;
-                break;
-            }
-        }
-        nodePtr = nodePtr->parent;
-    };
     double extra_h(0);
-    if(landmark_index != -1 && landmark_index < landmarks[a].size()){
-        currentGoal = Node(landmarks[a][landmark_index].id1,
-                           0, 0,
-                           map.get_i(landmarks[a][landmark_index].id1),
-                           map.get_j(landmarks[a][landmark_index].id1),
-                           nullptr,
-                           landmarks[a][landmark_index].t1,
-                           landmarks[a][landmark_index].t2);
-        extra_h = landmark_hcosts[a][landmark_index];
+    if (landmark_index > -1)
+    {
+        while (nodePtr)
+        {
+            // get the next landmark (if any)
+            for (unsigned int i = 0; i < landmarks[a].size(); i++)
+            {
+                if (nodePtr->parent &&
+                    nodePtr->parent->id == landmarks[a][i].id1 &&
+                    nodePtr->id == landmarks[a][i].id2 &&
+                    nodePtr->parent->g - CN_EPSILON < landmarks[a][i].t2 &&
+                    landmarks[a][i].t1 - CN_EPSILON < nodePtr->parent->interval.second)
+                {
+                    landmark_index = i + 1;
+                    break;
+                }
+            }
+            nodePtr = nodePtr->parent;
+        }
+        if (landmark_index != -1 && landmark_index < int(landmarks[a].size()))
+        {
+            currentGoal = Node(landmarks[a][landmark_index].id1,
+                               0, 0,
+                               map.get_i(landmarks[a][landmark_index].id1),
+                               map.get_j(landmarks[a][landmark_index].id1),
+                               nullptr,
+                               landmarks[a][landmark_index].t1,
+                               landmarks[a][landmark_index].t2);
+            extra_h = landmark_hcosts[a][landmark_index];
+        }
     }
     // All h-costs are to the landmark, plust the "extra_h" (distance from landmark to final goal).
     // 1: Agent has not passed through a landmark at the right time yet:
@@ -122,24 +427,35 @@ void MProp::find_successors(Node const &curNode, const Map &map, std::vector<Nod
     Node newNode;
     std::vector<Node> valid_moves = map.get_valid_moves(curNode.id);
     // Arrives at the goal, but too early.
-    // TODO: make sure this is really needed...
-    if(curNode.g + CN_EPSILON < currentGoal.interval.first){
-        valid_moves.emplace_back(curNode);
-        valid_moves.back().interval = {curNode.g,currentGoal.interval.first};
+    if (curNode.id == goal.id)
+    {
+        if (curNode.g + CN_EPSILON < currentGoal.interval.first)
+        {
+            valid_moves.emplace_back(curNode);
+            valid_moves.back().interval = {curNode.g, currentGoal.interval.first};
+        }
+        // Add a wait action from now to the end.
+        else if ((landmark_index == -1 || unsigned(landmark_index) > landmarks[a].size()) &&
+                 curNode.g + CN_EPSILON < currentGoal.interval.second)
+        {
+            valid_moves.emplace_back(curNode);
+            valid_moves.back().interval = {curNode.g, CN_INFINITY};
+        }
     }
     for(auto const& move: valid_moves)
     {
+        newNode.i = move.i;
+        newNode.j = move.j;
+        newNode.id = move.id;
+        newNode.parent = &curNode;
         double cost = Util::distance(curNode, newNode);
         if(move.id == currentGoal.id){
             if(curNode.g + cost - CN_EPSILON > currentGoal.interval.second){
                 continue; // Do not add this successor (it doesn't make the landmark in time
             }
         }
-        newNode.i = move.i;
-        newNode.j = move.j;
-        newNode.id = move.id;
         newNode.g = curNode.g + cost;
-        std::vector<std::pair<double, double>> intervals;
+        std::vector<std::pair<double, double>> tmp_intervals;
         auto colls_it = collision_intervals[a].find(newNode.id);
         if(colls_it != collision_intervals[a].end())
         {
@@ -147,19 +463,19 @@ void MProp::find_successors(Node const &curNode, const Map &map, std::vector<Nod
             for(unsigned int i = 0; i < colls_it->second.size(); i++)
             {
                 interval.second = colls_it->second[i].first;
-                intervals.push_back(interval);
+                tmp_intervals.push_back(interval);
                 interval.first = colls_it->second[i].second;
             }
             interval.second = CN_INFINITY;
-            intervals.push_back(interval);
+            tmp_intervals.push_back(interval);
         }
         else
         {
-            intervals.emplace_back(0, CN_INFINITY);
+            tmp_intervals.emplace_back(0, CN_INFINITY);
         }
         auto cons_it = constraints[a].find({curNode.id, newNode.id});
         int id(0);
-        for(auto interval: intervals)
+        for(auto interval: tmp_intervals)
         {
             newNode.interval_id = id; // Needed for computing hash
             id++;
@@ -211,59 +527,61 @@ void MProp::find_successors(Node const &curNode, const Map &map, std::vector<Nod
 NodePair MProp::find_min()
 {
     NodePair min = *open.begin();
-    open.pop_front();
+    open.erase(open.begin());
     return min;
 }
 
-// TODO: Why not use binary search???????
 void MProp::add_open(NodePair const& newNode)
 {
-    if (open.empty() || open.back().f - CN_EPSILON < newNode.f)
-    {
-        open.push_back(newNode);
-        return;
-    }
-    for(auto iter = open.begin(); iter != open.end(); ++iter)
-    {
-        if(iter->f > newNode.f + CN_EPSILON) // if newNode.f has lower f-value
-        {
-            open.emplace(iter, newNode);
-            return;
-        }
-        else if(fabs(iter->f - newNode.f) < CN_EPSILON && newNode.g + CN_EPSILON > iter->g) // if f-values are equal, compare g-values
-        {
-            open.emplace(iter, newNode);
-            return;
-        }
-    }
-    open.push_back(newNode);
-    return;
+    open.insert(newNode);
 }
 
-std::vector<Node> MProp::reconstruct_path(Node curNode)
+void MProp::reconstruct_path(NodePair const& curNode, std::array<Path,2>& path, Map const& map)
 {
-    path.nodes.clear();
-    if(curNode.parent != nullptr)
-    do
+    for (unsigned i(0); i < 2; ++i)
     {
-        path.nodes.insert(path.nodes.begin(), curNode);
-        curNode = *curNode.parent;
-    }
-    while(curNode.parent != nullptr);
-    path.nodes.insert(path.nodes.begin(), curNode);
-    for(unsigned int i = 0; i < path.nodes.size(); i++)
-    {
-        unsigned int j = i + 1;
-        if(j == path.nodes.size())
-            break;
-        if(fabs(path.nodes[j].g - path.nodes[i].g - Util::distance(path.nodes[j], path.nodes[i])) > CN_EPSILON)
+        path[i].cost = curNode.nodes[i].g;
+        path[i].nodes.clear();
+        path[i].nodes.reserve(int(path[i].cost + 1));
+        path[i].nodes.push_back(curNode.nodes[i]);
+        auto const *cur(curNode.nodes[i].parent);
+        do
         {
-            Node add = path.nodes[i];
-            add.g = path.nodes[j].g - Util::distance(path.nodes[j], path.nodes[i]);
-            path.nodes.emplace(path.nodes.begin() + j, add);
+            if (path[i].nodes.back() != *cur)
+            {
+                path[i].nodes.insert(path[i].nodes.begin(), *cur);
+            }
+            cur = cur->parent;
+
+        } while (cur);
+        if(fgreater(path[i].nodes[0].g, 0.0)){
+            path[i].nodes.insert(path[i].nodes.begin(),path[i].nodes[0]);
+            path[i].nodes.front().g = 0.0;
         }
     }
-    return path.nodes;
+    for (unsigned int q(0); q < 2; q++)
+    {
+        auto sz(path[q].nodes.size());
+        for (unsigned i(0); i < sz - 1; i++)
+        {
+            unsigned j(i + 1);
+            if (fabs(path[q].nodes[j].g - path[q].nodes[i].g - Util::distance(path[q].nodes[j], path[q].nodes[i])) > CN_EPSILON)
+            {
+                Node add(path[q].nodes[i]);
+                add.g = path[q].nodes[j].g - Util::distance(path[q].nodes[j], path[q].nodes[i]);
+                path[q].nodes.emplace(path[q].nodes.begin() + j, add);
+                ++sz;
+            }
+            auto h(hash(path[q].nodes[i], path[q].nodes[j], map.get_size()));
+            auto ivl(ivix[q].find(h));
+            // This is a new interval
+            if (ivl != ivix[q].end())
+            {
+                auto &val(intervals[q][ivl->second]);
+                val.first.add_safe(path[q ? 0 : 1].cost, std::make_pair(path[q].nodes[i].g, path[q].nodes[i].g + CN_EPSILON * 2.0));
+            }
+        }
+    }
 }
 
 void MProp::add_collision_interval(int id, std::pair<double, double> interval, int a)
@@ -280,6 +598,23 @@ void MProp::add_collision_interval(int id, std::pair<double, double> interval, i
             collision_intervals[a][id].erase(collision_intervals[a][id].begin() + i + 1);
             i--;
         }
+}
+
+bool MProp::conf_ivls_contains(double ivl, unsigned id, unsigned a) const
+{
+    auto ref(conf_ivls[a].find(id));
+    if (ref == conf_ivls[a].end())
+    {
+        return false;
+    }
+    for (auto const &civl : ref->second)
+    {
+        if (fequal(ivl, civl))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 void MProp::add_move_constraint(Move const& move, int a)
@@ -337,9 +672,9 @@ void MProp::add_move_constraint(Move const& move, int a)
     }
 }
 
-void MProp::make_constraints(std::list<Constraint> &cons, int a)
+void MProp::make_constraints(std::list<Constraint> const& cons, int a)
 {
-    for(auto con : cons)
+    for(auto const& con : cons)
     {
         if(con.positive == false)
         {
@@ -364,290 +699,273 @@ void MProp::make_constraints(std::list<Constraint> &cons, int a)
     }
 }
 
-void MProp::append(Path& result, Path const& part)
-{
-    result.nodes.insert(result.nodes.end(),part.nodes.begin()+1, part.nodes.end());
-    //part.nodes.erase(part.nodes.begin());
-    //for(auto const& n(part.nodes.begin()+1); n!=part.nodes)
-        //result.nodes.push_back(n);
-    //return result;
-}
-
-std::vector<Path> MProp::find_partial_path(std::vector<NodePair> const& starts, std::vector<NodePair> const& goals, const Map &map, Heuristic &h_values, std::array<double,2> const& max_f)
-{
-    open.clear();
-    close.clear();
-    path.cost = -1;
-    visited.clear();
-    std::vector<Path> paths(goals.size());
-    int pathFound(0);
-    for(auto s:starts)
-    {
-        s.parent = nullptr;
-        open.push_back(s);
-        visited.emplace(s.hash(map.get_size()), std::make_pair(s.g, false));
-    }
-    while(!open.empty())
-    {
-        auto curNode = find_min();
-        auto v = visited.find(curNode.hash(map.get_size()));
-        if(v->second.second)
-            continue;
-        v->second.second = true;
-        auto parent = &close.emplace(curNode.hash(map.get_size()), curNode).first->second;
-        if(curNode.id == goals[0].id)
-        {
-            for (unsigned int i = 0; i < goals.size(); i++)
-            {
-                if (curNode.nodes[0].g - CN_EPSILON < goals[i].nodes[0].interval.second && goals[i].nodes[0].interval.first - CN_EPSILON < curNode.nodes[0].interval.second) ||
-                (curNode.nodes[1].g - CN_EPSILON < goals[i].nodes[1].interval.second && goals[i].nodes[1].interval.first - CN_EPSILON < curNode.nodes[1].interval.second))
-                {
-                    paths[i].nodes = reconstruct_path(curNode);
-                    if (paths[i].nodes.back().g < goals[i].interval.first)
-                    {
-                        curNode.g = goals[i].interval.first;
-                        paths[i].nodes.push_back(curNode);
-                    }
-                    paths[i].cost = curNode.g;
-                    paths[i].expanded = int(close.size());
-                    pathFound++;
-                }
-            }
-            if(pathFound == int(goals.size()))
-                return paths;
-        }
-        static std::vector<Node> succs;
-        succs.clear();
-        find_successors(curNode, map, succs, h_values, Node(goals[0].id, 0, 0, goals[0].i, goals[0].j));
-        std::list<NodePair>::iterator it = succs.begin();
-        while(it != succs.end())
-        {
-            if((*it)[0].f > max_f[0] || (*it)[1].f > max_f[1])
-            {
-                it++;
-                continue;
-            }
-            it->parent = parent;
-            add_open(*it);
-            it++;
-        }
-    }
-    return paths;
-}
-
-std::vector<Node> MProp::get_endpoints(int node_id, double node_i, double node_j, double t1, double t2, int a)
-{
-    std::vector<Node> nodes;
-    nodes = {Node(node_id, 0, 0, node_i, node_j, nullptr, t1, t2)};
-    if(collision_intervals[a][node_id].empty())
-        return nodes;
-    else
-        for(unsigned int k = 0; k < collision_intervals[a][node_id].size(); k++)
-        {    
-            unsigned int i(0);
-            while(i < nodes.size())
-            {
-                Node n = nodes[i];
-                auto c = collision_intervals[a][node_id][k];
-                bool changed = false;
-                if(c.first - CN_EPSILON < n.interval.first && c.second + CN_EPSILON > n.interval.second)
-                {
-                    nodes.erase(nodes.begin() + i);
-                    changed = true;
-                }
-                else if(c.first - CN_EPSILON < n.interval.first && c.second > n.interval.first)
-                {
-                    nodes[i].interval.first = c.second;
-                    changed = true;
-                }
-                else if(c.first - CN_EPSILON > n.interval.first && c.second + CN_EPSILON < n.interval.second)
-                {
-                    nodes[i].interval.second = c.first;
-                    nodes.insert(nodes.begin() + i + 1, Node(node_id, 0, 0, node_i, node_j, nullptr, c.second, n.interval.second));
-                    changed = true;
-                }
-                else if(c.first < n.interval.second && c.second + CN_EPSILON > n.interval.second)
-                {
-                    nodes[i].interval.second = c.first;
-                    changed = true;
-                }
-                if(changed)
-                {
-                    i = -1;
-                    k = 0;
-                }
-                i++;
-            }
-        }
-    return nodes;
-}
-
-double MProp::check_endpoint(Node start, Node goal)
-{
-    double cost = sqrt(pow(start.i - goal.i, 2) + pow(start.j - goal.j, 2));
-    if(start.g + cost < goal.interval.first)
-        start.g = goal.interval.first - cost;
-    if(constraints.count({start.id, goal.id}) != 0)
-    {
-        auto it = constraints.find({start.id, goal.id});
-        for(unsigned int i = 0; i < it->second.size(); i++)
-            if(start.g + CN_EPSILON > it->second[i].t1 && start.g < it->second[i].t2)
-                start.g = it->second[i].t2;
-    }
-    if(start.g > start.interval.second || start.g + cost > goal.interval.second)
-        return CN_INFINITY;
-    else
-        return start.g + cost;
-}
-
-void MProp::set_landmark_hcosts(Path const &p, Map const& map, int a)
+void MProp::set_landmark_hcosts(sPath const &p, Map const& map, int a)
 {
     landmark_hcosts[a].resize(landmarks[a].size());
+    landmark_costs[a].resize(landmarks[a].size());
     // Use the path to determine the landmark h-costs.
     for (unsigned i(0); i < landmarks[a].size(); ++i)
     {
         for (auto const &node : p.nodes)
         {
-            if (landmarks[a][i].id == node.id &&
-                landmarks[a][i].t1 <= node.g &&
-                landmarks[a][i].t2 >= node.g)
+            if (landmarks[a][i].id1 == node.id &&
+                fleq(landmarks[a][i].t1, node.g) &&
+                fgeq(landmarks[a][i].t2, node.g))
             {
                 // Question: can we do the differential from node.g? Or must it be from landmark.t2?
-                landmark_hcosts[a][i] = path.nodes.back().g - landmarks[a][i].t2;
+                landmark_hcosts[a][i] = p.nodes.back().g - landmarks[a][i].t2;
             }
         }
         landmark_costs[a][i] = sqrt(pow(map.get_i(landmarks[a][i].id1) - map.get_i(landmarks[a][i].id2), 2) + pow(map.get_j(landmarks[a][i].id1) - map.get_j(landmarks[a][i].id2), 2));
     }
 }
 
-Path MProp::mutex_propagation(Agent const& agent1, Agent const& agent2, Map const& map, std::list<Constraint> const& cons1, std::list<Constraint> const& cons2, Heuristic &h_values)
+void MProp::pairwise_constraint_search(Agent const &agent1,
+                                       Agent const &agent2,
+                                       Map const &map,
+                                       std::list<Constraint> const &cons1,
+                                       std::list<Constraint> const &cons2,
+                                       sPath const &path1,
+                                       sPath const &path2,
+                                       double ub1, // Maximum cost bound for a1
+                                       double ub2, // ''  ''  a2
+                                       Heuristic &h_values,
+                                       double prec,
+                                       std::array<std::list<Constraint>,2>& new_constraints)
 {
+    precision = prec;
     this->clear();
-    this->agent = {{agent1,agent2}};
+    this->agent = {{agent1, agent2}};
     make_constraints(cons1, 0);
     make_constraints(cons2, 1);
+    set_landmark_hcosts(path1, map, 0);
+    set_landmark_hcosts(path2, map, 1);
+    NodePair s(Node(agent1.start_id, path1.cost, 0, agent1.start_i, agent1.start_j, nullptr, 0, CN_INFINITY),
+               Node(agent2.start_id, path2.cost, 0, agent2.start_i, agent2.start_j, nullptr, 0, CN_INFINITY),
+               nullptr);
+    conf_ivls[0][agent1.start_id].push_back(0);
+    conf_ivls[1][agent2.start_id].push_back(0);
+    visited.emplace(s.hash(map.get_size()), std::make_pair(s.g, false));
+    add_open(s);
+    NodePair goal(Node(agent1.goal_id, 0, 0, agent1.goal_i, agent1.goal_j, nullptr, 0, CN_INFINITY),
+                  Node(agent2.goal_id, 0, 0, agent2.goal_i, agent2.goal_j, nullptr, 0, CN_INFINITY));
+    static std::vector<std::array<Path, 2>> paths;
+    paths.clear();
 
-    std::vector<NodePair> starts, goals;
-    std::vector<Path> parts, results, new_results;
-    Path part, result;
-    int expanded(0);
-    int i0, i1 = 0;
-    if(landmarks[0].size() || landmarks[1].size())
+    double firstcost(CN_INFINITY);
+
+    while (open.size())
     {
-        for(unsigned int i = 0; i <= landmarks.size(); i++)
+        auto curNode(find_min());
+        std::cout << "Expand: (" << curNode.nodes[0].id
+                  << ',' << curNode.nodes[1].id << ")["
+                  << curNode.nodes[0].g << '+'
+                  << curNode.nodes[1].g << '='
+                  << curNode.g << "], ["
+                  << curNode.nodes[0].f << '+'
+                  << curNode.nodes[1].f << '='
+                  << curNode.f << "] "
+                  << curNode.feasible << ", ("
+                  << goal.nodes[0].id
+                  << ',' << goal.nodes[1].id << ")\n";
+        auto v = visited.find(curNode.hash(map.get_size()));
+        if (v->second.second)
+            continue;
+        v->second.second = true;
+        // auto parent(&close.emplace(curNode.hash(map.get_size()), curNode).first->second);
+        auto parent_hash = curNode.hash(map.get_size());
+        close.emplace(parent_hash, curNode);
+        if (curNode.id == goal.id)
         {
-            if(i == 0)
+            if (curNode.nodes[0].g - CN_EPSILON < goal.nodes[0].interval.second &&
+                goal.nodes[0].interval.first - CN_EPSILON < curNode.nodes[0].interval.second &&
+                curNode.nodes[1].g - CN_EPSILON < goal.nodes[1].interval.second &&
+                goal.nodes[1].interval.first - CN_EPSILON < curNode.nodes[1].interval.second)
             {
-                starts = {{get_endpoints(agent[0].start_id, agent[0].start_i, agent[0].start_j, 0, CN_INFINITY,0).at(0)},
-                          {get_endpoints(agent[1].start_id, agent[1].start_i, agent[1].start_j, 0, CN_INFINITY,1).at(0)}};
-                goals = {get_endpoints(landmarks[0][i0].id1, map.get_i(landmarks[0][i0].id1), map.get_j(landmarks[0][i0].id1), landmarks[0][i0].t1, landmarks[0][i0].t2,0),
-                         get_endpoints(landmarks[0][i0].id1, map.get_i(landmarks[0][i0].id1), map.get_j(landmarks[0][i0].id1), landmarks[0][i0].t1, landmarks[0][i0].t2,1)};
-            }
-            else
-            {
-                starts.clear();
-                for(auto p:results)
-                    starts.push_back(p.nodes.back());
-                if(i == landmarks.size())
-                    goals = {get_endpoints(agent[0].goal_id, agent[0].goal_i, agent[0].goal_j, 0, CN_INFINITY,0).back(),
-                             get_endpoints(agent[1].goal_id, agent[1].goal_i, agent[1].goal_j, 0, CN_INFINITY,1).back()};
+                if (curNode.feasible)
+                { // conflict-free path
+                    if (fgreater(curNode.g, firstcost))
+                    { // Finished the plateau
+                        break;
+                    }
+                    paths.push_back(std::array<Path, 2>());
+                    reconstruct_path(curNode, paths.back(), map);
+                    if (paths.back()[0].nodes.back().g < goal.nodes[0].interval.first)
+                    { // Add wait action
+                        curNode.nodes[0].g = goal.nodes[0].interval.first;
+                        paths.back()[0].nodes.push_back(curNode.nodes[0]);
+                    }
+                    if (paths.back()[1].nodes.back().g < goal.nodes[1].interval.first)
+                    { // Add wait action
+                        curNode.nodes[1].g = goal.nodes[1].interval.first;
+                        paths.back()[1].nodes.push_back(curNode.nodes[1]);
+                    }
+                    paths.back()[0].cost = curNode.nodes[0].g;
+                    paths.back()[1].cost = curNode.nodes[1].g;
+                    /*bool duplicate(false);
+                    for (unsigned i(0); i < paths.size() - 1; ++i)
+                    {
+                        if (fequal(paths[i][0].cost, paths.back()[0].cost) &&
+                            fequal(paths[i][1].cost, paths.back()[1].cost))
+                        {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+                    if(duplicate)*/
+                    curNode.g = curNode.nodes[0].g + curNode.nodes[1].g;
+                    if (firstcost == CN_INFINITY)
+                    {
+                        firstcost = curNode.g;
+                    }
+                }
                 else
-                    goals = {get_endpoints(landmarks[0][i0].id1, map.get_i(landmarks[0][i0].id1), map.get_j(landmarks[0][i0].id1), landmarks[0][i0].t1, landmarks[0][i0].t2),
-                             get_endpoints(landmarks[1][i1].id1, map.get_i(landmarks[1][i1].id1), map.get_j(landmarks[1][i1].id1), landmarks[1][i1].t1, landmarks[1][i1].t2)};
-            }
-            if(goals.empty())
-                return Path();
-            parts = find_partial_path(starts, goals, map, h_values, goals.back().interval.second);
-            expanded += int(close.size());
-            new_results.clear();
-            if(i == 0)
-                for(unsigned int k = 0; k < parts.size(); k++)
                 {
-                    if(parts[k].nodes.empty())
-                        continue;
-                    new_results.push_back(parts[k]);
-                }
-            for(unsigned int k = 0; k < parts.size(); k++)
-                for(unsigned int j = 0; j < results.size(); j++)
-                {
-                    if(parts[k].nodes.empty())
-                        continue;
-                    if(fabs(parts[k].nodes[0].interval.first - results[j].nodes.back().interval.first) < CN_EPSILON && fabs(parts[k].nodes[0].interval.second - results[j].nodes.back().interval.second) < CN_EPSILON)
+                    NodePair const *cur(&curNode);
+                    while (true)
                     {
-                        new_results.push_back(results[j]);
-                        append(new_results.back(), parts[k]);
-                    }
-                }
-            results = new_results;
-            if(results.empty())
-                return Path();
-            if(i < landmarks.size())
-            {
-                starts.clear();
-                for(auto p:results)
-                    starts.push_back(p.nodes.back());
-                double offset = sqrt(pow(map.get_i(landmarks[i].id1) - map.get_i(landmarks[i].id2), 2) + pow(map.get_j(landmarks[i].id1) - map.get_j(landmarks[i].id2), 2));
-                goals = get_endpoints(landmarks[i].id2, map.get_i(landmarks[i].id2), map.get_j(landmarks[i].id2), landmarks[i].t1 + offset, landmarks[i].t2 + offset);
-                if(goals.empty())
-                    return Path();
-                new_results.clear();
-                for(unsigned int k = 0; k < goals.size(); k++)
-                {
-                    double best_g(CN_INFINITY);
-                    int best_start_id = -1;
-                    for(unsigned int j = 0; j < starts.size(); j++)
-                    {
-                        double g = check_endpoint(starts[j], goals[k]);
-                        if(g < best_g)
+                        if (cur->feasible || cur->parent == nullptr)
                         {
-                            best_start_id = j;
-                            best_g = g;
+                            break;
                         }
-                    }
-                    if(best_start_id >= 0)
-                    {
-                        goals[k].g = best_g;
-                        if(collision_intervals[a][goals[k].id].empty())
-                            goals[k].interval.second = CN_INFINITY;
-                        else
-                        {
-                            for(auto c:collision_intervals[a][goals[k].id])
-                                if(goals[k].g < c.first)
-                                {
-                                    goals[k].interval.second = c.first;
-                                    break;
-                                }
-                        }
-                        new_results.push_back(results[best_start_id]);
-                        if(goals[k].g - starts[best_start_id].g > offset + CN_EPSILON)
-                        {
-                            new_results.back().nodes.push_back(new_results.back().nodes.back());
-                            new_results.back().nodes.back().g = goals[k].g - offset;
-                        }
-                        new_results.back().nodes.push_back(goals[k]);
-                    }
-                }
 
-                results = new_results;
-                if(results.empty())
-                    return Path();
+                        Node const *parentA(cur->nodes[0].parent);
+                        while (parentA->parent && parentA->parent == cur->nodes[0].parent)
+                        {
+                            parentA = parentA->parent;
+                        }
+                        auto h(hash(*parentA, cur->nodes[0], map.get_size()));
+                        validivls[0].insert(h);
+
+                        Node const *parentB(cur->nodes[1].parent);
+                        while (parentB->parent && parentB->parent == cur->nodes[1].parent)
+                        {
+                            parentB = parentB->parent;
+                        }
+                        h = hash(*parentB, cur->nodes[1], map.get_size());
+                        validivls[1].insert(h);
+                        cur = cur->parent;
+                    }
+                }
+                continue;
             }
         }
-        result = results[0];
+        static std::vector<NodePair> succ;
+        succ.clear();
+        auto cItr(close.find(parent_hash));
+        assert(cItr != close.end());
+        auto const &closed_node(cItr->second);
+        joint_successors(closed_node, map, succ, h_values, goal);
+        for (auto const &s : succ)
+        {
+            // Only push nodes that come in under the upper bound.
+            if (fleq(s.nodes[0].f, ub1) && fleq(s.nodes[1].f, ub2))
+            {
+                std::cout << "  successor: (" << s.nodes[0].id
+                          << ',' << s.nodes[1].id << ")["
+                          << s.nodes[0].g << '+'
+                          << s.nodes[1].g << '='
+                          << s.g << "], ["
+                          << s.nodes[0].f << '+'
+                          << s.nodes[1].f << '='
+                          << s.f << "] " << s.feasible << "\n";
+                add_open(s);
+            }
+            else{
+                std::cout << "  prune: (" << s.nodes[0].id
+                          << ',' << s.nodes[1].id << ")["
+                          << s.nodes[0].g << '+'
+                          << s.nodes[1].g << '='
+                          << s.g << "], ["
+                          << s.nodes[0].f << '+'
+                          << s.nodes[1].f << '='
+                          << s.f << "] " << s.feasible << "\n";
+            }
+        }
     }
-    else
+    /*if(paths.empty()){
+        return;
+    }*/
+
+    std::array<std::deque<std::pair<std::array<double, 3>, Move>>, 2> good;
+    std::array<double, 2> ub = {CN_INFINITY, CN_INFINITY};
+    for (auto const &path_pair : paths)
     {
-        starts = {get_endpoints(agent.start_id, agent.start_i, agent.start_j, 0, CN_INFINITY).at(0)};
-        goals = {get_endpoints(agent.goal_id, agent.goal_i, agent.goal_j, 0, CN_INFINITY).back()};
-        parts = find_partial_path(starts, goals, map, h_values);
-        expanded = int(close.size());
-        if(parts[0].cost < 0)
-            return Path();
-        result = parts[0];
+        ub[0] = std::min(ub[1], path_pair[0].cost);
+        ub[1] = std::min(ub[0], path_pair[1].cost);
     }
-    result.nodes.shrink_to_fit();
-    result.cost = result.nodes.back().g;
-    result.agentID = agent.id;
-    result.expanded = expanded;
-    return result;
+
+    for (unsigned i(0); i < 2; ++i)
+    {
+        // unsigned other(i ? 0 : 1);
+        for (auto const &ix : validivls[i])
+        {
+            auto ivl(ivix[i][ix]);
+            IntervalSet permanent;
+            IntervalSet conditional;
+            double flimit(0);
+            for(auto const& v: intervals[i][ivl].first.unsafe_intervals){
+                auto f(IntervalMap::to_f(v.first));
+                if(fless(f, ub[i])){
+                    flimit = f;
+                    permanent += v.second;
+                }
+                else if(fgreater(f, ub[i])){
+                    break;
+                }
+                conditional += v.second;
+            }
+            // Remove only the intervals at the solvable f-cost (safe actions)
+            permanent -= intervals[i][ivl].first.safe_intervals[IntervalMap::to_index(ub[i])];
+            conditional -= intervals[i][ivl].first.safe_intervals[IntervalMap::to_index(ub[i])];
+            std::cout << "permanent\n";
+            for (auto const &iv : permanent.intervals)
+            {
+                // good[i].push_back({{{f, iv.first, iv.second}}, intervals[i][ivl].second});
+                new_constraints[i].emplace_back(agent[i].id, iv.first, iv.second, intervals[i][ivl].second.id1, intervals[i][ivl].second.id2);
+                std::cout << std::setprecision(7) << flimit << ' ' << i << ' ' << ivl << ' ' << new_constraints[i].back() << "\n";
+            }
+            std::cout << "conditional\n";
+            for (auto const &iv : conditional.intervals)
+            {
+                // good[i].push_back({{{f, iv.first, iv.second}}, intervals[i][ivl].second});
+                new_constraints[i].emplace_back(agent[i].id, iv.first, iv.second, intervals[i][ivl].second.id1, intervals[i][ivl].second.id2);
+                std::cout << std::setprecision(7) << ub[i] << ' ' << i << ' ' << ivl << ' ' << new_constraints[i].back() << "\n";
+            }
+        }
+    }
+    /*for (unsigned k(0); k < 2; ++k)
+    {
+        for (auto const &act : good[k])
+        {
+            new_constraints[k].emplace_back(agent[k].id, act.first[1], act.first[2], act.second.id1, act.second.id2);
+            std::cout << new_constraints[k].back() << "\n";
+        }
+    }*/
 }
+/* Note about pre-processing...
+   0. Look at all edges (id by vertices - direction matters, but not time) in the entire map. For ones that have a possible conflict:
+   1. Note the delay time for each agent to avoid conflict -- assuming they start motion simultaneously
+      i. For edge/wait action pairs, record the distance along edge until contact with the waiter. (conflict ivl is this distance plus actual wait time.)
+   2. During search, make note of all start times used by agents for each edge.
+   3. Compute the Cartesian product of all pairs of edges and their times which have possible conflict.
+   4. Create a union of unsafe times per edge using (1.). These are not time-relative anymore - different from result of 1.
+   5. Subtract the union of safe times per edge. Tricky part - compute the safe interval for any that do not overlap...
+      i. If two actions have an unsafe interval, the safe interval could be before and after that interval? It may naturally occur inbetween the result of (4.)?
+      ii. But there are cases where an action looks safe, but can never lead to a goal, thus can be considered unsafe/worthless.
+          This can be exploited by only allowing safe actions that are backwards-reachable from the (feasible) goal.
+      iii. Question: If we find a safe action using backward propagation - we can guarantee all safely reachable vertices will be found,
+           but what about safely reachable edges/actions? If I find a safe action this way, maybe it falls into a safe interval for
+           that action?
+    
+    All pairs of actions taken are an instantiation of (1.) but now have concrete start times - assume other agent is fixed.
+    Pairs of actions that are "safe"; assume the other agent's time is fixed, add delay or early movement until becomes unsafe (be careful of going to infinity).
+
+    Recap:
+    1. reprocess all edge pairs, edge/vertex pairs and vertex pairs - record unsafe intervals.
+    2. Run pairwise search until end of first plateau:
+       i. record all pairs of actions taken. If unsafe, record unsafe interval. If safe, record safe interval, up to the length of the edge.
+    3. Take union of all unsafe intervals up to the opposing agent's f-cost.
+    4. Select safe actions that are reachable from a feasible solution.
+    5. Subtract union of safe intervals from union of unsafe intervals.
+*/

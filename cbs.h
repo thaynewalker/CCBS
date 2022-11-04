@@ -16,7 +16,7 @@ public:
     CBS() {}
     Solution find_solution(const Map &map, const Task &task, const Config &cfg);
     bool init_root(const Map &map, const Task &task);
-    std::list<Constraint> get_constraints(CBS_Node *node, int agent_id = -1);
+    void get_constraints(CBS_Node *node, int agent_id, std::list<Constraint>& constraints, double& ub);
     //std::list<Constraint> merge_constraints(std::list<Constraint> constraints);
     bool validate_constraints(std::list<Constraint> constraints, int agent);
     bool check_positive_constraints(std::list<Constraint> constraints, Constraint constraint);
@@ -33,8 +33,8 @@ public:
     std::vector<sPath> get_paths(CBS_Node *node, unsigned int agents_size);
     Conflict get_conflict(std::list<Conflict> &conflicts) const;
     void get_conflicts(Move const &move1, Move const &move2, std::vector<IntervalInfo> &conflict_times) const;
-    void get_split_constraints(int agent1, Move const &move1, int agent2, Move const &move2, std::vector<std::list<Constraint>> &result) const;
-    void get_biclique(int agent1, Move const& move1, int agent2, Move const& move2, std::vector<std::list<Constraint>>& result) const;
+    void get_split_constraints(int agent1, Move const &move1, int agent2, Move const &move2, std::array<std::list<Constraint>,2> &result) const;
+    void get_biclique(int agent1, Move const& move1, int agent2, Move const& move2, std::array<std::list<Constraint>,2>& result) const;
     std::pair<double,double> conflict_time(Move move1, Move move2) const;
     std::array<double,3> best_overlapping_time(std::vector<IntervalInfo>& conflict_times) const;
     CBS_Tree tree;

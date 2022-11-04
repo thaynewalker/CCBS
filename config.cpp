@@ -38,7 +38,7 @@ void Config::getConfig(const char *fileName)
     XMLElement *element = algorithm->FirstChildElement("precision");
     if (!element)
     {
-        std::cout << "Error! No 'precision' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. It's compared to '"<<CN_PRECISION<<"'."<<std::endl;
+        std::cout << "Error! No 'precision' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_PRECISION<<"'."<<std::endl;
         precision = CN_PRECISION;
     }
     else
@@ -48,7 +48,7 @@ void Config::getConfig(const char *fileName)
         stream>>precision;
         if(precision > 1.0 || precision <= 0)
         {
-            std::cout << "Error! Wrong 'precision' value found inside '"<<CNS_TAG_ALGORITHM<<"' section. It's compared to '"<<CN_PRECISION<<"'."<<std::endl;
+            std::cout << "Error! Wrong 'precision' value found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_PRECISION<<"'."<<std::endl;
             precision = CN_PRECISION;
         }
         stream.clear();
@@ -58,7 +58,7 @@ void Config::getConfig(const char *fileName)
     element = algorithm->FirstChildElement("use_cardinal");
     if (!element)
     {
-        std::cout << "Error! No 'use_cardinal' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. It's compared to '"<<CN_USE_CARDINAL<<"'."<<std::endl;
+        std::cout << "Error! No 'use_cardinal' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_USE_CARDINAL<<"'."<<std::endl;
         use_cardinal = CN_USE_CARDINAL;
     }
     else
@@ -74,15 +74,63 @@ void Config::getConfig(const char *fileName)
         }
         else
         {
-            std::cout << "Error! Wrong 'use_cardinal' value found inside '"<<CNS_TAG_ALGORITHM<<"' section. It's compared to '"<<CN_USE_CARDINAL<<"'."<<std::endl;
+            std::cout << "Error! Wrong 'use_cardinal' value found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_USE_CARDINAL<<"'."<<std::endl;
             use_cardinal = CN_USE_CARDINAL;
+        }
+    }
+
+    element = algorithm->FirstChildElement("use_bypass");
+    if (!element)
+    {
+        std::cout << "Error! No 'use_bypass' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_USE_BP<<"'."<<std::endl;
+        use_bypass = CN_USE_BP;
+    }
+    else
+    {
+        std::string value = element->GetText();
+        if(value.compare("true") == 0 || value.compare("1") == 0)
+        {
+            use_bypass = true;
+        }
+        else if(value.compare("false") == 0 || value.compare("0") == 0)
+        {
+            use_bypass = false;
+        }
+        else
+        {
+            std::cout << "Error! Wrong 'use_bypass' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_USE_BP<<"'."<<std::endl;
+            use_bypass = CN_USE_BP;
+        }
+    }
+
+    element = algorithm->FirstChildElement("use_bicliques");
+    if (!element)
+    {
+        std::cout << "Error! No 'use_bicliques' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_USE_BC<<"'."<<std::endl;
+        use_bicliques = CN_USE_BC;
+    }
+    else
+    {
+        std::string value = element->GetText();
+        if(value.compare("true") == 0 || value.compare("1") == 0)
+        {
+            use_bicliques = true;
+        }
+        else if(value.compare("false") == 0 || value.compare("0") == 0)
+        {
+            use_bicliques = false;
+        }
+        else
+        {
+            std::cout << "Error! Wrong 'use_bicliques' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_USE_BC<<"'."<<std::endl;
+            use_bicliques = CN_USE_BC;
         }
     }
 
     element = algorithm->FirstChildElement("use_disjoint_splitting");
     if (!element)
     {
-        std::cout << "Error! No 'use_disjoint_splitting' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. It's compared to '"<<CN_USE_DS<<"'."<<std::endl;
+        std::cout << "Error! No 'use_disjoint_splitting' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_USE_DS<<"'."<<std::endl;
         use_disjoint_splitting = CN_USE_DS;
     }
     else
@@ -98,7 +146,7 @@ void Config::getConfig(const char *fileName)
         }
         else
         {
-            std::cout << "Error! Wrong 'use_disjoint_splitting' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. It's compared to '"<<CN_USE_DS<<"'."<<std::endl;
+            std::cout << "Error! Wrong 'use_disjoint_splitting' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_USE_DS<<"'."<<std::endl;
             use_disjoint_splitting = CN_USE_DS;
         }
     }
@@ -106,7 +154,7 @@ void Config::getConfig(const char *fileName)
     element = algorithm->FirstChildElement("connectedness");
     if (!element)
     {
-        std::cout << "Error! No 'connectedness' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. It's compared to '"<<CN_CONNECTEDNESS<<"'."<<std::endl;
+        std::cout << "Error! No 'connectedness' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_CONNECTEDNESS<<"'."<<std::endl;
         connectdness = CN_CONNECTEDNESS;
     }
     else
@@ -116,7 +164,7 @@ void Config::getConfig(const char *fileName)
         stream>>connectdness;
         if(connectdness > 5 || connectdness < 2)
         {
-            std::cout << "Error! Wrong 'connectedness' value found inside '"<<CNS_TAG_ALGORITHM<<"' section. It's compared to '"<<CN_CONNECTEDNESS<<"'."<<std::endl;
+            std::cout << "Error! Wrong 'connectedness' value found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_CONNECTEDNESS<<"'."<<std::endl;
             connectdness = CN_CONNECTEDNESS;
         }
         stream.clear();
@@ -126,7 +174,7 @@ void Config::getConfig(const char *fileName)
     element = algorithm->FirstChildElement("focal_weight");
     if (!element)
     {
-        std::cout << "Error! No 'focal_weight' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. It's compared to '"<<CN_FOCAL_WEIGHT<<"'."<<std::endl;
+        std::cout << "Error! No 'focal_weight' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_FOCAL_WEIGHT<<"'."<<std::endl;
         focal_weight = CN_FOCAL_WEIGHT;
     }
     else
@@ -136,7 +184,7 @@ void Config::getConfig(const char *fileName)
         stream>>focal_weight;
         if(focal_weight < 1.0)
         {
-            std::cout << "Error! Wrong 'focal_weight' value found inside '"<<CNS_TAG_ALGORITHM<<"' section. It's compared to '"<<CN_FOCAL_WEIGHT<<"'."<<std::endl;
+            std::cout << "Error! Wrong 'focal_weight' value found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_FOCAL_WEIGHT<<"'."<<std::endl;
             focal_weight = CN_FOCAL_WEIGHT;
         }
         stream.clear();
@@ -146,7 +194,7 @@ void Config::getConfig(const char *fileName)
     element = algorithm->FirstChildElement("agent_size");
     if (!element)
     {
-        std::cout << "Error! No 'agent_size' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. It's compared to '"<<CN_AGENT_SIZE<<"'."<<std::endl;
+        std::cout << "Error! No 'agent_size' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_AGENT_SIZE<<"'."<<std::endl;
         agent_size = CN_AGENT_SIZE;
     }
     else
@@ -156,7 +204,7 @@ void Config::getConfig(const char *fileName)
         stream>>agent_size;
         if(agent_size < 0 || agent_size > 0.5)
         {
-            std::cout << "Error! Wrong 'agent_size' value found inside '"<<CNS_TAG_ALGORITHM<<"' section. It's compared to '"<<CN_AGENT_SIZE<<"'."<<std::endl;
+            std::cout << "Error! Wrong 'agent_size' value found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_AGENT_SIZE<<"'."<<std::endl;
             agent_size = CN_AGENT_SIZE;
         }
         stream.clear();
@@ -166,7 +214,7 @@ void Config::getConfig(const char *fileName)
     element = algorithm->FirstChildElement("hlh_type");
     if (!element)
     {
-        std::cout << "Error! No 'hlh_type' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. It's compared to '"<<CN_HLH_TYPE<<"'."<<std::endl;
+        std::cout << "Error! No 'hlh_type' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_HLH_TYPE<<"'."<<std::endl;
         hlh_type = CN_HLH_TYPE;
     }
     else
@@ -176,7 +224,7 @@ void Config::getConfig(const char *fileName)
         stream>>hlh_type;
         if(hlh_type < 0 || hlh_type > 2)
         {
-            std::cout << "Error! Wrong 'hlh_type' value found inside '"<<CNS_TAG_ALGORITHM<<"' section. It's compared to '"<<CN_HLH_TYPE<<"'."<<std::endl;
+            std::cout << "Error! Wrong 'hlh_type' value found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_HLH_TYPE<<"'."<<std::endl;
             hlh_type = CN_HLH_TYPE;
         }
         stream.clear();
@@ -186,7 +234,7 @@ void Config::getConfig(const char *fileName)
     element = algorithm->FirstChildElement("timelimit");
     if (!element)
     {
-        std::cout << "Error! No 'timelimit' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. It's compared to '"<<CN_TIMELIMIT<<"'."<<std::endl;
+        std::cout << "Error! No 'timelimit' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_TIMELIMIT<<"'."<<std::endl;
         timelimit = CN_TIMELIMIT;
     }
     else

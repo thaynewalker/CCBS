@@ -22,7 +22,7 @@ void SIPP::find_successors(Node const& curNode, const Map &map, std::list<Node> 
         newNode.id = move.id;
         double cost = Util::distance(curNode, newNode);
         newNode.g = curNode.g + cost;
-        std::vector<std::pair<double, double>> intervals(0);
+        std::vector<std::pair<double, double>> intervals;
         auto colls_it = collision_intervals.find(newNode.id);
         if(colls_it != collision_intervals.end())
         {
@@ -201,7 +201,7 @@ void SIPP::add_move_constraint(Move const& move)
         {
             if(inserted)
                 break;
-            if(m_cons[i].t1 > move.t1)
+            if(fgreater(m_cons[i].t1, move.t1))
             {
                 if(m_cons[i].t1 < move.t2 + CN_EPSILON)
                 {
@@ -245,7 +245,7 @@ void SIPP::add_move_constraint(Move const& move)
 
 void SIPP::make_constraints(std::list<Constraint> const& cons)
 {
-    for(auto con : cons)
+    for(auto const& con : cons)
     {
         if(con.positive == false)
         {
@@ -316,7 +316,7 @@ std::vector<Path> SIPP::find_partial_path(std::vector<Node> const& starts, std::
             if(pathFound == int(goals.size()))
                 return paths;
         }
-        std::list<Node> succs;
+        static std::list<Node> succs;
         succs.clear();
         find_successors(curNode, map, succs, h_values, Node(goals[0].id, 0, 0, goals[0].i, goals[0].j));
         std::list<Node>::iterator it = succs.begin();
@@ -411,7 +411,7 @@ double SIPP::check_endpoint(Node start, Node goal)
         return start.g + cost;
 }
 
-Path SIPP::find_path(Agent const& agent, const Map &map, std::list<Constraint> const& cons, Heuristic &h_values)
+Path SIPP::find_path(Agent const& agent, const Map &map, std::list<Constraint> const& cons, Heuristic &h_values, double ub)
 {
     this->clear();
     this->agent = agent;
@@ -434,11 +434,20 @@ Path SIPP::find_path(Agent const& agent, const Map &map, std::list<Constraint> c
             {
                 starts.clear();
                 for(auto p:results)
+                {
                     starts.push_back(p.nodes.back());
-                if(i == landmarks.size())
+                }
+                if(i == landmarks.size()) // Final goal
+                {
                     get_endpoints(agent.goal_id, agent.goal_i, agent.goal_j, 0, CN_INFINITY, goals, false, true);
+                    for(auto& g:goals){
+                        g.interval.second = ub;
+                    }
+                }
                 else
+                {
                     get_endpoints(landmarks[i].id1, map.get_i(landmarks[i].id1), map.get_j(landmarks[i].id1), landmarks[i].t1, landmarks[i].t2, goals);
+                }
             }
             if(goals.empty())
             {
@@ -544,8 +553,9 @@ Path SIPP::find_path(Agent const& agent, const Map &map, std::list<Constraint> c
         get_endpoints(agent.goal_id, agent.goal_i, agent.goal_j, 0, CN_INFINITY, goals, false, true);
         parts = find_partial_path(starts, goals, map, h_values);
         expanded = int(close.size());
-        if(parts[0].cost < 0)
+        if(parts[0].cost < 0){
             return Path();
+        }
         result = parts[0];
     }
     result.nodes.shrink_to_fit();

@@ -1,6 +1,7 @@
 #include "cbs.h"
 #include "PrintUtils.h"
 #include "FPUtil.h"
+#include "mprop.h"
 #include <numeric>
 #include <deque>
 
@@ -12,7 +13,7 @@ bool CBS::init_root(const Map &map, const Task &task)
     for(int i = 0; i < int(task.get_agents_size()); i++)
     {
         Agent agent = task.get_agent(i);
-        path = planner.find_path(agent, map, {}, h_values);
+        path = planner.find_path(agent, map, {}, h_values, CN_INFINITY);
         if(path.cost < 0)
             return false;
         root.paths.push_back(path);
@@ -30,10 +31,10 @@ bool CBS::init_root(const Map &map, const Task &task)
             root.conflicts.push_back(conflict);
         else
         {
-            std::vector<std::list<Constraint>> constraints(2);
+            std::array<std::list<Constraint>,2> constraints;
             get_split_constraints(conflict.agent1, conflict.move1, conflict.agent2, conflict.move2, constraints);
-            auto pathA = planner.find_path(task.get_agent(conflict.agent1), map, constraints[0], h_values);
-            auto pathB = planner.find_path(task.get_agent(conflict.agent2), map, constraints[1], h_values);
+            auto pathA = planner.find_path(task.get_agent(conflict.agent1), map, constraints[0], h_values, CN_INFINITY);
+            auto pathB = planner.find_path(task.get_agent(conflict.agent2), map, constraints[1], h_values, CN_INFINITY);
             //conflict.path1 = pathA;
             //conflict.path2 = pathB;
             if(pathA.cost > root.paths[conflict.agent1].cost && pathB.cost > root.paths[conflict.agent2].cost)
@@ -277,7 +278,7 @@ std::array<double,3> CBS::best_overlapping_time(std::vector<IntervalInfo>& confl
     return result;
 }
 
-void CBS::get_biclique(int agent1, Move const& move1, int agent2, Move const& move2, std::vector<std::list<Constraint>>& result) const {
+void CBS::get_biclique(int agent1, Move const& move1, int agent2, Move const& move2, std::array<std::list<Constraint>,2>& result) const {
     static std::vector<IntervalInfo> conflicts1; conflicts1.clear();
     get_conflicts(move1, move2, conflicts1);
     static std::vector<IntervalInfo> conflicts2; conflicts2.clear();
@@ -324,7 +325,7 @@ void CBS::get_biclique(int agent1, Move const& move1, int agent2, Move const& mo
     }
 }
 
-void CBS::get_split_constraints(int agent1, Move const &move1, int agent2, Move const &move2, std::vector<std::list<Constraint>> &result) const
+void CBS::get_split_constraints(int agent1, Move const &move1, int agent2, Move const &move2, std::array<std::list<Constraint>,2> &result) const
 {
     bool a1_wait(move1.id1 == move1.id2);
     bool a1_goal(move2.t2 == CN_INFINITY);
@@ -365,16 +366,27 @@ void CBS::get_split_constraints(int agent1, Move const &move1, int agent2, Move 
         //std::cout << "new " << result[0].back() << '\n'
         //<< "new " << result[1].back() << '\n';
     }
-    else
+    else if(config.use_bicliques)
     {
         get_biclique(agent1, move1, agent2, move2, result);
+    }
+    else
+    {
+        {
+            auto times(conflict_time(move1, move2)); // Updates the start/end of the conflict times
+            result[0].emplace_back(agent1, times.first, times.second, move1.id1, move1.id2);
+        }
+        {
+            auto times(conflict_time(move2, move1)); // Updates the start/end of the conflict times
+            result[1].emplace_back(agent2, times.first, times.second, move2.id1, move2.id2);
+        }
     }
 }
 
 Conflict CBS::get_conflict(std::list<Conflict> &conflicts) const
 {
-    auto best_it = conflicts.begin();
-    for(auto it = conflicts.begin(); it != conflicts.end(); it++)
+    auto best_it = conflicts.cbegin();
+    for(auto it = conflicts.cbegin(); it != conflicts.cend(); it++)
     {
         if(it->overcost > 0)
         {
@@ -410,7 +422,7 @@ Solution CBS::find_solution(const Map &map, const Task &task, const Config &cfg)
     std::chrono::duration<double> time_spent;
     int expanded(1);
     double time(0);
-    std::list<Conflict> conflicts;
+    //std::list<Conflict> conflicts;
     Conflict conflict;
     std::vector<int> conflicting_agents;
     std::vector<std::pair<int, int>> conflicting_pairs;
@@ -421,48 +433,74 @@ Solution CBS::find_solution(const Map &map, const Task &task, const Config &cfg)
     {
         auto parent = tree.get_front();
         node = *parent;
-        //std::cout << "expand " << node.id_str << '\n';
-        node.cost -= node.h;
-        parent->conflicts.clear();
-        parent->cardinal_conflicts.clear();
-        parent->semicard_conflicts.clear();
-        auto paths = get_paths(&node, task.get_agents_size());
 
         auto time_now = std::chrono::high_resolution_clock::now();
-        conflicts = node.conflicts;
-        auto cardinal_conflicts = node.cardinal_conflicts;
-        auto semicard_conflicts = node.semicard_conflicts;
-        if(conflicts.empty() && semicard_conflicts.empty() && cardinal_conflicts.empty())
+        bool cardinal(false);
+        bool semi_cardinal(false);
+        if(parent->conflicts.empty() && parent->semicard_conflicts.empty() && parent->cardinal_conflicts.empty())
         {
             break; //i.e. no conflicts => solution found
         }
-        if(!cardinal_conflicts.empty())
+        if(!parent->cardinal_conflicts.empty())
         {
-            conflict = get_conflict(cardinal_conflicts);
+            conflict = get_conflict(parent->cardinal_conflicts);
             cardinal_solved++;
+            cardinal = true;
         }
-        else if(!semicard_conflicts.empty())
+        else if(!parent->semicard_conflicts.empty())
         {
-            conflict = get_conflict(semicard_conflicts);
+            conflict = get_conflict(parent->semicard_conflicts);
             semicardinal_solved++;
+            semi_cardinal = true;
         }
         else
-            conflict = get_conflict(conflicts);
+        {
+            conflict = get_conflict(parent->conflicts);
+        }
 		// split_edge(conflict); // TODO why is this here
         time_spent = std::chrono::duration_cast<std::chrono::duration<double>>(std::chrono::high_resolution_clock::now() - time_now);
         time += time_spent.count();
         expanded++;
 
-        std::vector<std::list<Constraint>> constraints = {get_constraints(&node, conflict.agent1), get_constraints(&node, conflict.agent2)};
+        auto & conflicts = parent->conflicts;
+        auto & cardinal_conflicts = parent->cardinal_conflicts;
+        auto & semicard_conflicts = parent->semicard_conflicts;
+        node.cost -= node.h;
+        auto paths = get_paths(&node, task.get_agents_size());
+
+        std::array<std::list<Constraint>,2> constraints;
+        double ub1(CN_INFINITY);
+        double ub2(CN_INFINITY);
+        get_constraints(&node, conflict.agent1, constraints[0], ub1);
+        get_constraints(&node, conflict.agent2, constraints[1], ub2);
         /*std::vector<Constraint> cached;
         cached.insert(cached.end(), constraints[0].begin(), constraints[0].end());
         cached.insert(cached.end(), constraints[1].begin(), constraints[1].end());
         std::sort(cached.begin(), cached.end());
         std::cout << cached << '\n';*/
         
-        std::vector<std::list<Constraint>> new_constraints(2);
-        //std::cout << "NODE " << node << '\n';
-        get_split_constraints(conflict.agent1, conflict.move1, conflict.agent2, conflict.move2, new_constraints);
+        static std::array<std::list<Constraint>,2> new_constraints;
+        /*std::cout << "EXPAND " << node << '\n';
+        std::cout << "SPLIT ON " << conflict << '\n';
+        if (cardinal)
+        {
+            MProp mp;
+            mp.pairwise_constraint_search(task.get_agent(conflict.agent1),
+                                          task.get_agent(conflict.agent2),
+                                          map, constraints[0], constraints[1],
+                                          node.paths[conflict.agent1],
+                                          node.paths[conflict.agent2],
+                                          ub1, ub2,
+                                          h_values, config.precision,
+                                          new_constraints);
+        }
+        
+        if(new_constraints[0].empty() || new_constraints[1].empty())
+        {*/
+            new_constraints[0].clear();
+            new_constraints[1].clear();
+            get_split_constraints(conflict.agent1, conflict.move1, conflict.agent2, conflict.move2, new_constraints);
+        //}
         constraints[0].insert(constraints[0].begin(),new_constraints[0].begin(),new_constraints[0].end());
         constraints[1].insert(constraints[1].begin(),new_constraints[1].begin(),new_constraints[1].end());
         //std::cout << "ALL " << constraints << '\n';
@@ -470,9 +508,25 @@ Solution CBS::find_solution(const Map &map, const Task &task, const Config &cfg)
         sPath pathA;
         //if(!config.use_cardinal || !config.cache_paths)
         {
-            pathA = planner.find_path(task.get_agent(conflict.agent1), map, constraints[0], h_values);
+            pathA = planner.find_path(task.get_agent(conflict.agent1), map, constraints[0], h_values, ub1);
             low_level_searches++;
             low_level_expanded += pathA.expanded;
+        }
+        if(pathA.cost > 0 && fgeq(paths[conflict.agent1].cost, pathA.cost)){
+            // Bypass!
+            auto newNode(*parent);
+            newNode.parent = parent;
+            newNode.paths = {pathA};
+            newNode.id = id++;
+            find_new_conflicts(map, task, newNode, paths, pathA, conflicts, semicard_conflicts, cardinal_conflicts, low_level_searches, low_level_expanded);
+            if(config.use_bypass && newNode.conflicts_num < parent->conflicts_num)
+            {
+                tree.add_node(newNode);
+                parent->conflicts.clear();
+                parent->cardinal_conflicts.clear();
+                parent->semicard_conflicts.clear();
+                continue;
+            }
         }
         //else
         //    pathA = conflict.path1;
@@ -480,10 +534,29 @@ Solution CBS::find_solution(const Map &map, const Task &task, const Config &cfg)
         sPath pathB;
         //if(!config.use_cardinal || !config.cache_paths)
         {
-            pathB = planner.find_path(task.get_agent(conflict.agent2), map, constraints[1], h_values);
+            pathB = planner.find_path(task.get_agent(conflict.agent2), map, constraints[1], h_values, ub2);
             low_level_searches++;
             low_level_expanded += pathB.expanded;
         }
+        if(pathB.cost > 0 && fgeq(paths[conflict.agent2].cost, pathB.cost)){
+            // Bypass!
+            auto newNode(*parent);
+            newNode.parent = parent;
+            newNode.paths = {pathB};
+            newNode.id = id++;
+            find_new_conflicts(map, task, newNode, paths, pathB, conflicts, semicard_conflicts, cardinal_conflicts, low_level_searches, low_level_expanded);
+            if(config.use_bypass && newNode.conflicts_num < parent->conflicts_num)
+            {
+                tree.add_node(newNode);
+                parent->conflicts.clear();
+                parent->cardinal_conflicts.clear();
+                parent->semicard_conflicts.clear();
+                continue;
+            }
+        }
+        parent->conflicts.clear();
+        parent->cardinal_conflicts.clear();
+        parent->semicard_conflicts.clear();
         //else
         //    pathB = conflict.path2;
 
@@ -535,8 +608,9 @@ Solution CBS::find_solution(const Map &map, const Task &task, const Config &cfg)
                 }
             }
         }
-        //right.id_str = node.id_str + "0";
-        //left.id_str = node.id_str + "1";
+        // TODO: comment this out for runtime
+        right.id_str = node.id_str + "0";
+        left.id_str = node.id_str + "1";
         right.id = id++;
         left.id = id++;
         if(pathA.cost > 0 && validate_constraints(constraints[0], pathA.agentID))
@@ -630,13 +704,13 @@ bool CBS::validate_constraints(std::list<Constraint> constraints, int agent)
 
 void CBS::find_new_conflicts(const Map &map, const Task &task, CBS_Node &node, std::vector<sPath> &paths, const sPath &path,
                              const std::list<Conflict> &conflicts, const std::list<Conflict> &semicard_conflicts, const std::list<Conflict> &cardinal_conflicts,
-                             int &low_level_searches, int &low_level_expanded)
+                             int &low_level_searches, int &low_level_expanded)//, std::list<std::array<Path,2>>& bypass, std::list<std::array<Path,2>>& bypass_semi)
 {
     auto oldpath = paths[path.agentID];
     paths[path.agentID] = path;
     auto new_conflicts = get_all_conflicts(paths, path.agentID);
     paths[path.agentID] = oldpath;
-    std::list<Conflict> conflictsA({}), semicard_conflictsA({}), cardinal_conflictsA({});
+    std::list<Conflict> conflictsA, semicard_conflictsA, cardinal_conflictsA;
     for(auto c: conflicts)
         if(c.agent1 != path.agentID && c.agent2 != path.agentID)
             conflictsA.push_back(c);
@@ -660,10 +734,14 @@ void CBS::find_new_conflicts(const Map &map, const Task &task, CBS_Node &node, s
     {
         if(path.agentID == c.agent1)
         {
-            std::vector<std::list<Constraint>> constraints = {get_constraints(&node, c.agent1), get_constraints(&node, c.agent2)};
+            std::array<std::list<Constraint>,2> constraints;
+            double ub1(CN_INFINITY);
+            double ub2(CN_INFINITY);
+            get_constraints(&node, c.agent1, constraints[0], ub1);
+            get_constraints(&node, c.agent2, constraints[1], ub2);
             get_split_constraints(c.agent1, c.move1, c.agent2, c.move2, constraints);
-            auto new_pathA = planner.find_path(task.get_agent(c.agent1), map, constraints[0], h_values);
-            auto new_pathB = planner.find_path(task.get_agent(c.agent2), map, constraints[1], h_values);
+            auto new_pathA = planner.find_path(task.get_agent(c.agent1), map, constraints[0], h_values, ub1);
+            auto new_pathB = planner.find_path(task.get_agent(c.agent2), map, constraints[1], h_values, ub2);
             double old_cost = get_cost(node, c.agent2);
 
             if(new_pathA.cost < 0 && new_pathB.cost < 0)
@@ -687,18 +765,26 @@ void CBS::find_new_conflicts(const Map &map, const Task &task, CBS_Node &node, s
                 cardinal_conflictsA.push_back(c);
             }
             else if(new_pathA.cost > path.cost || new_pathB.cost > old_cost)
+            {
                 semicard_conflictsA.push_back(c);
+            }
             else
+            {
                 conflictsA.push_back(c);
+            }
             low_level_searches += 2;
             low_level_expanded += (new_pathA.expanded + new_pathB.expanded);
         }
         else
         {
-            std::vector<std::list<Constraint>> constraints = {get_constraints(&node, c.agent2), get_constraints(&node, c.agent1)};
+            std::array<std::list<Constraint>,2> constraints;
+            double ub1(CN_INFINITY);
+            double ub2(CN_INFINITY);
+            get_constraints(&node, c.agent1, constraints[0], ub1);
+            get_constraints(&node, c.agent2, constraints[1], ub2);
             get_split_constraints(c.agent2, c.move2, c.agent1, c.move1, constraints);
-            auto new_pathA = planner.find_path(task.get_agent(c.agent2), map, constraints[0], h_values);
-            auto new_pathB = planner.find_path(task.get_agent(c.agent1), map, constraints[1], h_values);
+            auto new_pathA = planner.find_path(task.get_agent(c.agent2), map, constraints[0], h_values, ub1);
+            auto new_pathB = planner.find_path(task.get_agent(c.agent1), map, constraints[1], h_values, ub2);
             double old_cost = get_cost(node, c.agent1);
 
             if(new_pathA.cost < 0 && new_pathB.cost < 0)
@@ -722,9 +808,13 @@ void CBS::find_new_conflicts(const Map &map, const Task &task, CBS_Node &node, s
                 cardinal_conflictsA.push_back(c);
             }
             else if(fgreater(new_pathA.cost, path.cost) || fgreater(new_pathB.cost, old_cost))
+            {
                 semicard_conflictsA.push_back(c);
+            }
             else
+            {
                 conflictsA.push_back(c);
+            }
             low_level_searches += 2;
             low_level_expanded += (new_pathA.expanded + new_pathB.expanded);
         }
@@ -737,10 +827,10 @@ void CBS::find_new_conflicts(const Map &map, const Task &task, CBS_Node &node, s
     return;
 }
 
-std::list<Constraint> CBS::get_constraints(CBS_Node *node, int agent_id)
+void CBS::get_constraints(CBS_Node *node, int agent_id, std::list<Constraint>& constraints, double& ub)
 {
+    ub = CN_INFINITY;
     CBS_Node *curNode = node;
-    std::list<Constraint> constraints(0);
     while (curNode->parent != nullptr)
     {
         for (auto const &c : curNode->constraints)
@@ -750,13 +840,16 @@ std::list<Constraint> CBS::get_constraints(CBS_Node *node, int agent_id)
                 constraints.push_back(c);
             }
         }
+        if(curNode->cost_constraint.agent == agent_id)
+        {
+            ub = std::min(ub, curNode->cost_constraint.ub);
+        }
         if(curNode->positive_constraint.agent == agent_id)
         {
             constraints.push_back(curNode->positive_constraint);
         }
         curNode = curNode->parent;
     }
-    return constraints;
 }
 
 Conflict CBS::check_paths(const sPath &pathA, const sPath &pathB)
@@ -771,7 +864,6 @@ Conflict CBS::check_paths(const sPath &pathA, const sPath &pathB)
         {
             if(dist < (nodesA[a+1].g - nodesA[a].g) + (nodesB[b+1].g - nodesB[b].g) + CN_AGENT_SIZE*2)
                 if(check_conflict(Move(nodesA[a], nodesA[a+1]), Move(nodesB[b], nodesB[b+1]))){
-                    //std::cout << "Conflict " << pathA.agentID << ':' << Move(nodesA[a], nodesA[a+1]) << " X " << pathB.agentID << ':' << Move(nodesB[b], nodesB[b+1]) << '\n';
                     return Conflict(pathA.agentID, pathB.agentID, Move(nodesA[a], nodesA[a+1]), Move(nodesB[b], nodesB[b+1]), std::min(nodesA[a].g, nodesB[b].g));
                 }
         }
@@ -779,7 +871,6 @@ Conflict CBS::check_paths(const sPath &pathA, const sPath &pathB)
         {
             if(dist < (nodesB[b+1].g - nodesB[b].g) + CN_AGENT_SIZE*2)
                 if(check_conflict(Move(nodesA[a].g, CN_INFINITY, nodesA[a].id, nodesA[a].id), Move(nodesB[b], nodesB[b+1]))){
-                    //std::cout << "Conflict " << pathA.agentID << ':' << Move(nodesA[a].g, CN_INFINITY, nodesA[a].id, nodesA[a].id) << " X " << pathB.agentID << ':' << Move(nodesB[b], nodesB[b+1]) << '\n';
                     return Conflict(pathA.agentID, pathB.agentID, Move(nodesA[a].g, CN_INFINITY, nodesA[a].id, nodesA[a].id), Move(nodesB[b], nodesB[b+1]), std::min(nodesA[a].g, nodesB[b].g));
                 }
         }
@@ -787,7 +878,6 @@ Conflict CBS::check_paths(const sPath &pathA, const sPath &pathB)
         {
             if(dist < (nodesA[a+1].g - nodesA[a].g) + CN_AGENT_SIZE*2)
                 if(check_conflict(Move(nodesA[a], nodesA[a+1]), Move(nodesB[b].g, CN_INFINITY, nodesB[b].id, nodesB[b].id))){
-                    //std::cout << "Conflict " << pathA.agentID << ':' << Move(nodesA[a], nodesA[a+1]) << " X " << pathB.agentID << ':' << Move(nodesB[b].g, CN_INFINITY, nodesB[b].id, nodesB[b].id) << '\n';
                     return Conflict(pathA.agentID, pathB.agentID, Move(nodesA[a], nodesA[a+1]), Move(nodesB[b].g, CN_INFINITY, nodesB[b].id, nodesB[b].id), std::min(nodesA[a].g, nodesB[b].g));
                 }
         }

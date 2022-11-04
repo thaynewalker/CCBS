@@ -18,7 +18,7 @@ public:
 
     SIPP()  {}
     ~SIPP() {}
-    Path find_path(Agent const& agent, const Map &map, std::list<Constraint> const& cons, Heuristic &h_values);
+    Path find_path(Agent const& agent, const Map &map, std::list<Constraint> const& cons, Heuristic &h_values, double ub);
 
 private:
     Agent agent;
