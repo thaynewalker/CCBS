@@ -1,10 +1,12 @@
 #include "task.h"
+#include "ScenarioLoader.h"
+
 Task::Task()
 {
     agents.clear();
 }
 
-bool Task::get_task(const char *FileName, int k)
+bool Task::get_task(const char *FileName, int k, Map const*const map)
 {
     tinyxml2::XMLElement *root = 0, *agent = 0;
     tinyxml2::XMLDocument doc;
@@ -12,31 +14,52 @@ bool Task::get_task(const char *FileName, int k)
     // Load XML File
     if (doc.LoadFile(FileName) != tinyxml2::XMLError::XML_SUCCESS)
     {
-        std::cout << "Error opening XML file!" << std::endl;
-        return false;
+        ScenarioLoader sl(FileName);
+        if (sl.GetNumExperiments() == 0)
+        {
+            std::cerr << "File supplied is neither a hog2 benchmark nor XML task file.\n";
+            return false;
+        }
+        if(k == -1) k = sl.GetNumExperiments();
+        if(k > sl.GetNumExperiments()) return false;
+        for(signed i(0); i<k; ++i){
+            Experiment e(sl.GetNthExperiment(i));
+            Agent a;
+            a.start_j = e.GetStartX();
+            a.start_i = e.GetStartY();
+            //a.start_id = agent->IntAttribute(CNS_TAG_START_ID);
+            a.goal_j = e.GetGoalX();
+            a.goal_i = e.GetGoalY();
+            //a.goal_id = agent->IntAttribute(CNS_TAG_GOAL_ID);
+            a.id = i;
+            agents.push_back(a);
+        }
     }
-
-    // Get ROOT element
-    root = doc.FirstChildElement(CNS_TAG_ROOT);
-    if (!root)
+    else
     {
-        std::cout << "Error! No '" << CNS_TAG_ROOT << "' tag found in XML file!" << std::endl;
-        return false;
-    }
 
-    for (agent = root->FirstChildElement(); agent; agent = agent->NextSiblingElement())
-    {
-        Agent a;
-        a.start_i = agent->DoubleAttribute(CNS_TAG_START_I);
-        a.start_j = agent->DoubleAttribute(CNS_TAG_START_J);
-        a.start_id = agent->IntAttribute(CNS_TAG_START_ID);
-        a.goal_i = agent->DoubleAttribute(CNS_TAG_GOAL_I);
-        a.goal_j = agent->DoubleAttribute(CNS_TAG_GOAL_J);
-        a.goal_id = agent->IntAttribute(CNS_TAG_GOAL_ID);
-        a.id = int(agents.size());
-        agents.push_back(a);
-        if(int(agents.size()) == k)
-            break;
+        // Get ROOT element
+        root = doc.FirstChildElement(CNS_TAG_ROOT);
+        if (!root)
+        {
+            std::cout << "Error! No '" << CNS_TAG_ROOT << "' tag found in XML file!" << std::endl;
+            return false;
+        }
+
+        for (agent = root->FirstChildElement(); agent; agent = agent->NextSiblingElement())
+        {
+            Agent a;
+            a.start_i = agent->DoubleAttribute(CNS_TAG_START_I);
+            a.start_j = agent->DoubleAttribute(CNS_TAG_START_J);
+            a.start_id = agent->IntAttribute(CNS_TAG_START_ID);
+            a.goal_i = agent->DoubleAttribute(CNS_TAG_GOAL_I);
+            a.goal_j = agent->DoubleAttribute(CNS_TAG_GOAL_J);
+            a.goal_id = agent->IntAttribute(CNS_TAG_GOAL_ID);
+            a.id = int(agents.size());
+            agents.push_back(a);
+            if (int(agents.size()) == k)
+                break;
+        }
     }
     return true;
 }

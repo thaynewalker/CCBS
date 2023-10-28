@@ -62,12 +62,13 @@ private:
     std::array<std::vector<sorted_vector<std::pair<double, unsigned>, true>>,2> ids;
     std::array<std::set<uint64_t>,2> validivls;
     //intervals[agent][action_id][f-cost][unsafe intervals...]
-    std::array<std::deque<std::pair<IntervalMap,Move>>, 2> intervals;
+    std::array<std::deque<std::pair<std::array<double,5>,Move>>, 2> intervals;
     //std::array<std::deque<std::pair<std::array<double,5>, Move>>, 2> intervals;
     std::array<std::unordered_map<uint64_t, unsigned>, 2> ivix;
     double precision;
     std::array<std::map<int,std::vector<double>>,2> conf_ivls;
     std::array<double, 2> ub;
+    double last_time; // time of last constraint for these agents.
 };
 
 #endif // MProp_H

@@ -58,16 +58,136 @@
             ],
         },
         {
+            "name": "CCBS room xml",
+            "cwd": "${workspaceFolder}",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/CCBS",
+            "args": [
+                "/home/thayne/CCBS/Instances/room-64-64-8-random/map.xml",
+                "/home/thayne/CCBS/Instances/room-64-64-8-random/room-64-64-8-random-1.xml",
+                "/home/thayne/CCBS/Instances/nobpbc_k3.xml",
+                18
+            ],
+            "stopAtEntry": false,
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "setupCommands": [
+                {
+                    "description": "Enable pretty-printing for gdb",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                }
+            ],
+        },
+        {
             "name": "CCBS room",
             "cwd": "${workspaceFolder}",
             "type": "cppdbg",
             "request": "launch",
             "program": "${workspaceFolder}/CCBS",
             "args": [
-                "Instances/room-64-64-8-random/map.xml",
-                "Instances/room-64-64-8-random/room-64-64-8-random-1.xml",
+                "/home/thayne/hog2/benchmarks/maps/room-64-64-8.map",
+                "/home/thayne/hog2/benchmarks/scen-random/room-64-64-8-random-1.scen",
                 "Instances/default_k3.xml",
                 200
+            ],
+            "stopAtEntry": false,
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "setupCommands": [
+                {
+                    "description": "Enable pretty-printing for gdb",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                }
+            ],
+        },
+        {
+            "name": "CCBS den520",
+            "cwd": "${workspaceFolder}",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/CCBS",
+            "args": [
+                "/home/thayne/hog2/benchmarks/maps/den520d.map",
+                "/home/thayne/hog2/benchmarks/scen-random/den520d-random-1.scen",
+                "Instances/djbc_k5.xml",
+                34
+            ],
+            "stopAtEntry": false,
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "setupCommands": [
+                {
+                    "description": "Enable pretty-printing for gdb",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                }
+            ],
+        },
+        {
+            "name": "CCBS warehouse",
+            "cwd": "${workspaceFolder}",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/CCBS",
+            "args": [
+                "/home/thayne/hog2/benchmarks/maps/warehouse-10-20-10-2-2.map",
+                "/home/thayne/hog2/benchmarks/scen-random/warehouse-10-20-10-2-2-random-1.scen",
+                "Instances/nobpdj_k5.xml",
+                200
+            ],
+            "stopAtEntry": false,
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "setupCommands": [
+                {
+                    "description": "Enable pretty-printing for gdb",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                }
+            ],
+        },
+        {
+            "name": "CCBS roadmap",
+            "cwd": "${workspaceFolder}",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/CCBS",
+            "args": [
+                "Examples/roadmap.xml",
+                "Examples/roadmap_task.xml",
+                "Instances/nobpbc_k5.xml",
+                10
+            ],
+            "stopAtEntry": false,
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "setupCommands": [
+                {
+                    "description": "Enable pretty-printing for gdb",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                }
+            ],
+        },
+        {
+            "name": "CCBS sparse",
+            "cwd": "${workspaceFolder}",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/CCBS",
+            "args": [
+                "Instances/dense/dense.xml",
+                "Instances/dense/1_dense.xml",
+                "Instances/default_k2.xml",
+                5
             ],
             "stopAtEntry": false,
             "environment": [],

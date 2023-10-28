@@ -22,7 +22,8 @@ private:
     double agent_size;
     bool map_is_roadmap;
     bool check_line(int x1, int y1, int x2, int y2);
-    bool get_grid(const char* FileName);
+    bool read_grid(const char* FileName);
+    bool get_grid();
     bool get_roadmap(const char* FileName);
 public:
     Map(double size, int k){ agent_size = size; connectedness = k; }

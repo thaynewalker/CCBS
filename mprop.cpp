@@ -5,7 +5,7 @@ static const std::array<std::pair<double, double>, 2> nc = {std::make_pair(CN_IN
 
 uint64_t hash(Node const &a, Node const &b, int size)
 {
-    return a.id * size + b.id;
+    return a.id + size*a.g + 0xffffffff * uint64_t(b.id + b.g*size);
 }
 
 uint64_t to_discrete(double v)
@@ -76,9 +76,13 @@ void MProp::joint_product(std::array<std::vector<Node>, 2> &v, NodePair const* p
                                                 parentA->i, parentA->j,
                                                 v[0][i].i, v[0][i].j,
                                                 parentA->g, a_time, precision));
+                std::cout << *parentA << " -> " << v[0][i] << " X "
+                          << *parentB << " -> " << v[1][j]
+                          << " -- " << times << times2 <<'\n';
                 //times.first = -times2.second;
                 //times2.first = -times.second;
-                if (times.first != CN_INFINITY)
+                // If there is a conflict, add wait actions to avoid the conflict.
+                if (false && times.first != CN_INFINITY)
                 {
                     //  Add wait actions too
                     if(fleq(parentA->g, parent->nodes[1].g) && !this->conf_ivls_contains(times.second, parentA->id, 0))
@@ -122,10 +126,16 @@ void MProp::joint_product(std::array<std::vector<Node>, 2> &v, NodePair const* p
                 v[1][j].interval_id=(std::find(conf_ivls[1][v[1][j].id].begin(), conf_ivls[1][v[1][j].id].end(), b_time)-conf_ivls[1][v[1][j].id].begin());
                 // Use an offsetted unsafe time from the parent
                 auto ut(parent->conflict_intervals);
-                ut[0].first += v[0][i].g - parentA->g;
-                ut[0].second += v[0][i].g - parentA->g;
-                ut[1].first += v[1][j].g - parentB->g;
-                ut[1].second += v[1][j].g - parentB->g;
+                if(fleq(parentB->g, parentA->g))
+                {
+                    ut[0].first = v[0][i].g - parentA->g;
+                    ut[0].second += v[0][i].g - parentA->g;
+                }
+                if(fgeq(parentB->g, parentA->g))
+                {
+                    ut[1].first += v[1][j].g - parentB->g;
+                    ut[1].second += v[1][j].g - parentB->g;
+                }
                 unsafeTimes1[i].push_back(ut);
             }
         }
@@ -133,6 +143,7 @@ void MProp::joint_product(std::array<std::vector<Node>, 2> &v, NodePair const* p
 
     ids[0].resize(v[0].size());
     ids[1].resize(v[1].size());
+    unsafeTimes1.reserve(v[0].size());
     i = 0;
     unsigned k(0);
     for (auto const &aa : v[0])
@@ -143,6 +154,10 @@ void MProp::joint_product(std::array<std::vector<Node>, 2> &v, NodePair const* p
         unsigned j(0);
         for (auto const &bb : v[1])
         {
+            if(i >= sz1 && j >= sz2){
+                // No need to include newly generated wait actions.
+                continue;
+            }
             auto a_time(parentA->id == goal.nodes[0].id &&
                                 v[0][i].id == goal.nodes[0].id
                             ? CN_INFINITY
@@ -184,6 +199,11 @@ void MProp::joint_product(std::array<std::vector<Node>, 2> &v, NodePair const* p
             }
             else
             {
+                if(unsafeTimes1.size() < v[0].size()){
+                    unsafeTimes1.resize(unsafeTimes1.size()+1);
+                }
+                unsafeTimes1[i].resize(unsafeTimes1[i].size()+1);
+
                 if (Util::check_conflict(parentB->i, parentB->j,
                                          b->i, b->j,
                                          parentB->g, b_time,
@@ -191,7 +211,7 @@ void MProp::joint_product(std::array<std::vector<Node>, 2> &v, NodePair const* p
                                          a->i, a->j,
                                          parentA->g, a_time))
                 {
-                    ++j;
+                    // Reset parent pointers, since we are going to a new action now.
                     if (b_parent_tmp)
                     {
                         parentB = b_parent_tmp;
@@ -204,11 +224,19 @@ void MProp::joint_product(std::array<std::vector<Node>, 2> &v, NodePair const* p
                     {
                         a = a_tmp;
                     }
+                        
+                    // If it conflicts, skip this combination of actions;
+                    // This is because a wait action made to avoid action x
+                    // doesn't need to be paired with any other action.
+                    // Add placeholder so we know this combo was skipped
+                    unsafeTimes1[i][j] = {{{-1,-1},{-1,-1}}};
+                    ++j;
                     continue;
                 }
+                unsafeTimes1[i][j] = {{{CN_INFINITY,-CN_INFINITY},{CN_INFINITY,-CN_INFINITY}}};
             }
             s.emplace_back(*a, *b, parent, ut, parent->feasible && fequal(ut[0].second, -CN_INFINITY));
-            auto h(s.back().hash(map.get_size()));
+            auto h(s.back().hash(map.get_size(), last_time, conf_ivls));
             auto it = visited.find(h);
             std::cout << s.back().nodes[0] << ' ' << s.back().nodes[1] << " hash=" << h << ' ' << s.back().feasible << '\n';
             if (it != visited.end())
@@ -258,10 +286,10 @@ void MProp::joint_product(std::array<std::vector<Node>, 2> &v, NodePair const* p
             }
             else
             {
-                visited.emplace(s.back().hash(map.get_size()), std::make_pair(s.back().g, false));
+                visited.emplace(h, std::make_pair(s.back().g, false));
             }
-            ids[0][i].emplace(b->f, k);
-            ids[1][j].emplace(a->f, k);
+            ids[0][i].emplace(b->f, j);
+            ids[1][j].emplace(a->f, i);
 
             ++j;
             ++k;
@@ -293,25 +321,197 @@ void MProp::joint_product(std::array<std::vector<Node>, 2> &v, NodePair const* p
         unsigned other(i?0:1);
         for (unsigned a(0); a < ids[i].size(); ++a) // Action num
         {
-            std::cout << "agent" << i << "action["<<a<<"] " << v[i][a] << "\n";
+            std::cout << "agent[" << i << "] action["<<a<<"] " << v[i][a] << "\n";
             if (ids[i][a].empty())
             {
-                // std::cout << "Empty\n";
+                std::cout << "Empty\n";
                 continue;
             }
+            unsigned minCost(INT_MAX);
+            unsigned maxCost(0);
+            unsigned minInclusive(INT_MAX);
+            unsigned maxInclusive(0);
+            // Get the current unsafe interval...
+            unsigned index1(other?a:ids[1][a].front().second);
+            unsigned index2(i?a:ids[0][a].front().second);
+            // There is a bug here!
+            double minTime(unsafeTimes1[index1][index2][i].first);  // seed with initial value
+            double maxTime(unsafeTimes1[index1][index2][i].second);
             auto const& p(i?*parentB:*parentA);
-            auto const& op(i?*parentA:*parentB);
             auto h(hash(p,v[i][a],map.get_size()));
             auto ivl(ivix[i].find(h));
             // This is a new interval
             if (ivl == ivix[i].end())
             {
-                ivix[i][h] = intervals[i].size();
-                intervals[i].resize(intervals[i].size()+1);
-                intervals[i].back().second = Move(p,v[i][a]);
-                ivl = ivix[i].find(h);
+                std::cout << "New interval " << h << '\n';
+                auto const& ss(s[ids[i][a].front().second]);
+                if(!ss.feasible)
+                {
+                    // Loop over all f-costs of opposing agent - record continuous intervals
+                    auto totalMax(ids[i][a].back().first);
+                    minCost = ids[i][a].front().first;
+                    bool allconflicting(true);
+                    for (auto const &id : ids[i][a])
+                    {
+                        if (id.first > minCost && minInclusive == INT_MAX)
+                        {
+                            minInclusive = minCost;
+                            // std::cout << "new lower bound: " << minCost << "\n";
+                        }
+                        if (id.first > maxCost)
+                        {
+                            maxInclusive = maxCost;
+                            // std::cout << "new upper bound: " << maxCost << "\n";
+                        }
+                        // NOTE: if f-cost increases too much, the interval goes to nothing.
+                        // We need to try and preserve the interval per the upper f-cost
+                        // Problem is, if the upper cost ever decreases, we can't retrieve
+                        // the interval for the  lower cost... We'll see what happens.
+                        if (!s[id.second].feasible)
+                        {
+                            // There are two cases:
+                            // (1) the pair is infeasible due to a direct conflict
+                            // (2) the pair is infeasible due to a propagated conflict
+                            //
+                            // Case 1: compute the unsafe interval (save if necessary)
+                            // Case 2: The unsafe interval is carried forward from the parent
+                            maxCost = id.first;
+                            if (allconflicting) // If everything so far was conflicting...
+                            {
+                                minTime = std::max(unsafeTimes1[index1][index2][i].first, minTime);
+                                maxTime = std::min(unsafeTimes1[index1][index2][i].second, maxTime);
+                                int c = 3;
+                            }
+                        }
+                        else
+                        {
+                            allconflicting = false;
+                            break;
+                        }
+                        ++k;
+                    }
+                    if (allconflicting)
+                    {
+                        maxInclusive = maxCost;
+                        if (minInclusive == INT_MAX)
+                        {
+                            minInclusive = minCost;
+                        }
+                        // std::cout << "new upper bound: " << maxCost << "\n";
+                    }
+
+                    // std::cout << "  Add interval["<<i<<"]: (" << minInclusive << "," << maxInclusive <<  ',' << totalMax <<  ',' << minTime <<  ',' << maxTime << "]\n";
+                    std::array<double, 5> tmp = {maxInclusive, minInclusive, totalMax, minTime, maxTime};
+                    std::cout << "  Add interval[" << i << "]: " << tmp << '\n';
+                    ivix[i][h] = intervals[i].size();
+                    intervals[i].emplace_back(tmp, Move(v[i][a].parent->g, v[i][a].g, v[i][a].parent->id, v[i][a].id));
+                    std::cout << "  intervals[" << i << "]: " << intervals[i] << '\n';
+                }
+                else if (ss.nodes[i].g <= ss.nodes[other].g)
+                {
+                    std::cout << "  no interval\n";
+                    ivix[i][h] = 0;
+                }
+                else{
+                    std::cout << "  ignored\n";
+                }
             }
-            auto &val(intervals[i][ivl->second]);
+            else if(ivl->second)
+            {
+              std::cout << "Adjust interval " << h << '\n';
+              // have an existing interval
+              // If this is no longer infeasible, (this action is reachable via another route)
+              // we must remove the interval
+              auto &val(intervals[i][ivl->second]);
+
+              if (val.first[0] >= val.first[1])
+              {
+                minTime = std::max(minTime, val.first[3]);
+                maxTime = std::min(maxTime, val.first[4]);
+                //std::cout << "update " << val << "(" << i << ") because " << successors[i?0:1] << "\n";
+                // Otherwise, we must narrow the interval of the constraint if needed
+                unsigned totalMax(ids[i][a].back().first);
+                minCost = std::min(val.first[1], ids[i][a].front().first);
+                maxCost = minCost;
+                bool allconflicting(true);
+                for (auto const &id : ids[i][a])
+                {
+                  if (id.first > minCost && minInclusive == INT_MAX)
+                  {
+                    minInclusive = minCost;
+                    //std::cout << "new lower bound: " << minCost << "\n";
+                    maxInclusive = maxCost;
+                    //std::cout << "new upper bound: " << maxCost << "\n";
+                  }
+                  if (id.first > maxCost)
+                  {
+                    maxInclusive = maxCost;
+                    //std::cout << "new upper bound: " << maxCost << "\n";
+                  }
+                  if (!s[id.second].feasible)
+                  {
+                    maxCost = id.first;
+                    if (allconflicting) // If everything so far was conflicting...
+                    {
+                      minTime = std::max(unsafeTimes1[index1][index2][i].first, minTime);
+                      maxTime = std::min(unsafeTimes1[index1][index2][i].second, maxTime);
+                    }
+                  }
+                  else
+                  {
+                    allconflicting = false;
+                    break;
+                  }
+                  ++k;
+                }
+                if (allconflicting)
+                {
+                  maxInclusive = maxCost;
+                  if (minInclusive == INT_MAX)
+                  {
+                    minInclusive = minCost;
+                  }
+                  //std::cout << "new upper bound: " << maxCost << "\n";
+                }
+                if (minInclusive < val.first[1])
+                {
+                  // Update min
+                  //std::cout << "update lb of interval: " << successors[i][a] << "(" << minInclusive << "," << maxInclusive << "]\n";
+                  val.first[1] = minInclusive;
+                }
+                //bool update(false);
+                if (val.first[0] == val.first[2])
+                {
+                  if (maxInclusive > val.first[0])
+                  {
+                    //update = true;
+                    val.first[0] = maxInclusive;
+                  }
+                  if (totalMax > val.first[2])
+                  {
+                    val.first[2] = totalMax;
+                  }
+                }
+                if (maxInclusive < val.first[0] && maxInclusive != totalMax)
+                {
+                  //update = true;
+                  //std::cout << "update ub of interval: " << successors[i][a] << "(" << minInclusive << "," << maxInclusive << "]\n";
+                  val.first[0] = maxInclusive;
+                }
+                std::cout << "adjust " << val << " to ";
+                val.first[3] = minTime;
+                val.first[4] = maxTime;
+                //if (update)
+                //{
+                std::cout << val << "\n";
+                //std::cout << "update ub of interval: " << successors[i][a] << "(" << minInclusive << "," << maxInclusive << "]\n";
+                //auto v(*val);
+                //intervals[i].erase(val);
+                //intervals[i].emplace(v.first, v.second);
+                //}
+              }
+            }
+            /*auto &val(intervals[i][ivl->second]);
             for (auto const &id : ids[i][a])
             {
                 if(s[id.second].feasible){
@@ -321,7 +521,7 @@ void MProp::joint_product(std::array<std::vector<Node>, 2> &v, NodePair const* p
                 {
                     val.first.add_unsafe(id.first, s[id.second].conflict_intervals[i]);
                 }
-            }
+            }*/
         }
     }
 }
@@ -330,9 +530,17 @@ void MProp::joint_successors(NodePair const& node, Map const& map, std::vector<N
 {
     static std::array<std::vector<Node>,2> succs;
     succs[0].clear(); succs[1].clear();
-    if(fleq(node.nodes[0].g, node.nodes[1].g) || (goal.nodes[1].id == node.nodes[1].id))// && fequal(node.nodes[0].g, CN_INFINITY-CN_EPSILON*2)))
+    if (fleq(node.nodes[0].g, node.nodes[1].g) || goal.nodes[1].id == node.nodes[1].id)
     {
-        find_successors(node.nodes[0], map, succs[0], h_values, goal.nodes[0], 0);
+        // Waiting at goal
+        if (node.nodes[0].parent && goal.nodes[0].id == node.nodes[0].id && goal.nodes[0].id == node.nodes[0].parent->id)
+        {
+            succs[0].push_back(node.nodes[0]);
+        }
+        else // Not waiting at goal
+        {
+            find_successors(node.nodes[0], map, succs[0], h_values, goal.nodes[0], 0);
+        }
         /*if (goal.nodes[0].id == succs[0].back().id&&goal.nodes[0].id == node.nodes[0].id)
         {
             succs[0].back().g = CN_INFINITY-CN_EPSILON*2;
@@ -345,7 +553,14 @@ void MProp::joint_successors(NodePair const& node, Map const& map, std::vector<N
 
     if(fleq(node.nodes[1].g, node.nodes[0].g) || (goal.nodes[0].id == node.nodes[0].id))// && fequal(node.nodes[1].g, CN_INFINITY-CN_EPSILON*2)))
     {
-        find_successors(node.nodes[1], map, succs[1], h_values, goal.nodes[1], 1);
+        if (node.nodes[1].parent && goal.nodes[1].id == node.nodes[1].id && goal.nodes[1].id == node.nodes[1].parent->id)
+        {
+            succs[1].push_back(node.nodes[1]);
+        }
+        else // Not waiting at goal
+        {
+            find_successors(node.nodes[1], map, succs[1], h_values, goal.nodes[1], 1);
+        }
         /*if (goal.nodes[1].id == succs[1].back().id&&goal.nodes[1].id == node.nodes[1].id)
         {
             succs[1].back().g = CN_INFINITY-CN_EPSILON*2;
@@ -374,12 +589,17 @@ void MProp::clear()
         ids[i].clear();
     }
     visited.clear();
-    //intervals[0].push_back({{0,CN_INFINITY,CN_INFINITY,0,0}, Move()});
-    //intervals[1].push_back({{0,CN_INFINITY,CN_INFINITY,0,0}, Move()});
+    // Add dummy "nil" entry
+    intervals[0].push_back({{0,CN_INFINITY,CN_INFINITY,0,0}, Move()});
+    intervals[1].push_back({{0,CN_INFINITY,CN_INFINITY,0,0}, Move()});
     path.cost = -1;
 }
 
-void MProp::find_successors(Node const &curNode, const Map &map, std::vector<Node> &succs, Heuristic const& h_values, Node const &goal, int a) const
+void MProp::find_successors(Node const &curNode,
+                            const Map &map, std::vector<Node> &succs,
+                            Heuristic const &h_values,
+                            Node const &goal,
+                            int a) const
 {
     signed landmark_index(landmarks[a].size()?0:-1); // -1 if no landmarks
     auto nodePtr(&curNode);
@@ -416,7 +636,7 @@ void MProp::find_successors(Node const &curNode, const Map &map, std::vector<Nod
             extra_h = landmark_hcosts[a][landmark_index];
         }
     }
-    // All h-costs are to the landmark, plust the "extra_h" (distance from landmark to final goal).
+    // All h-costs are to the landmark, plus the "extra_h" (distance from landmark to final goal).
     // 1: Agent has not passed through a landmark at the right time yet:
     //   a. If agent reaches landmark location early, it is allowed to wait at the landmark (exactly the right amt of time)
     //   b. If agent reaches landmark location on time, it is allowed to perform any move.
@@ -425,7 +645,7 @@ void MProp::find_successors(Node const &curNode, const Map &map, std::vector<Nod
     //   a. Any move is allowed (including waiting, moving away or coming back).
 
     Node newNode;
-    std::vector<Node> valid_moves = map.get_valid_moves(curNode.id);
+    auto valid_moves = map.get_valid_moves(curNode.id);
     // Arrives at the goal, but too early.
     if (curNode.id == goal.id)
     {
@@ -468,6 +688,10 @@ void MProp::find_successors(Node const &curNode, const Map &map, std::vector<Nod
             }
             interval.second = CN_INFINITY;
             tmp_intervals.push_back(interval);
+        }
+        else if(curNode.id == goal.id && move.id == goal.id)
+        {
+            tmp_intervals.push_back(move.interval);
         }
         else
         {
@@ -515,9 +739,35 @@ void MProp::find_successors(Node const &curNode, const Map &map, std::vector<Nod
                 }
                 newNode.f = newNode.g + h + extra_h; // Distance to final goal
             }
-            if (newNode.f > currentGoal.interval.second)
+            if (newNode.f - extra_h > currentGoal.interval.second || // past the landmark interval
+                newNode.f > ub[a]) // Past the mutex_propagation cost limit
             {
                 continue;
+            }
+            auto diff(newNode.g - curNode.g);
+            if(fgreater(diff, cost))
+            {
+                // convert to wait action
+                auto d(diff-cost);
+                newNode.g = curNode.g + d;
+                newNode.f = curNode.f;
+                newNode.id = curNode.id;
+                newNode.interval.first = curNode.g;
+                newNode.interval.second = newNode.g;
+                newNode.i = curNode.i;
+                newNode.j = curNode.j;
+                bool found(false);
+                for(auto s:succs){
+                    if (s.id == newNode.id &&
+                        fequal(newNode.g, s.g))
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                if(found){
+                    continue;
+                }
             }
             succs.push_back(newNode);
         }
@@ -572,14 +822,14 @@ void MProp::reconstruct_path(NodePair const& curNode, std::array<Path,2>& path, 
                 path[q].nodes.emplace(path[q].nodes.begin() + j, add);
                 ++sz;
             }
-            auto h(hash(path[q].nodes[i], path[q].nodes[j], map.get_size()));
+            /*auto h(hash(path[q].nodes[i], path[q].nodes[j], map.get_size()));
             auto ivl(ivix[q].find(h));
             // This is a new interval
             if (ivl != ivix[q].end())
             {
                 auto &val(intervals[q][ivl->second]);
                 val.first.add_safe(path[q ? 0 : 1].cost, std::make_pair(path[q].nodes[i].g, path[q].nodes[i].g + CN_EPSILON * 2.0));
-            }
+            }*/
         }
     }
 }
@@ -621,7 +871,9 @@ void MProp::add_move_constraint(Move const& move, int a)
 {
     std::vector<Move> m_cons(0);
     if(constraints[a].count({move.id1, move.id2}) == 0)
+    {
         constraints[a].insert({{move.id1, move.id2}, {move}});
+    }
     else
     {
         m_cons = constraints[a].at({move.id1, move.id2});
@@ -678,10 +930,15 @@ void MProp::make_constraints(std::list<Constraint> const& cons, int a)
     {
         if(con.positive == false)
         {
+            last_time = std::max(last_time, con.t2);
             if(con.id1 == con.id2) // wait constraint
+            {
                 add_collision_interval(con.id1, std::make_pair(con.t1, con.t2), a);
+            }
             else
+            {
                 add_move_constraint(Move(con), a);
+            }
         }
         else
         {
@@ -733,6 +990,7 @@ void MProp::pairwise_constraint_search(Agent const &agent1,
                                        double prec,
                                        std::array<std::list<Constraint>,2>& new_constraints)
 {
+    last_time = 0;
     precision = prec;
     this->clear();
     this->agent = {{agent1, agent2}};
@@ -743,9 +1001,11 @@ void MProp::pairwise_constraint_search(Agent const &agent1,
     NodePair s(Node(agent1.start_id, path1.cost, 0, agent1.start_i, agent1.start_j, nullptr, 0, CN_INFINITY),
                Node(agent2.start_id, path2.cost, 0, agent2.start_i, agent2.start_j, nullptr, 0, CN_INFINITY),
                nullptr);
+    ub[0] = path1.cost;
+    ub[1] = path2.cost;
     conf_ivls[0][agent1.start_id].push_back(0);
     conf_ivls[1][agent2.start_id].push_back(0);
-    visited.emplace(s.hash(map.get_size()), std::make_pair(s.g, false));
+    visited.emplace(s.hash(map.get_size(), last_time, conf_ivls), std::make_pair(s.g, false));
     add_open(s);
     NodePair goal(Node(agent1.goal_id, 0, 0, agent1.goal_i, agent1.goal_j, nullptr, 0, CN_INFINITY),
                   Node(agent2.goal_id, 0, 0, agent2.goal_i, agent2.goal_j, nullptr, 0, CN_INFINITY));
@@ -765,15 +1025,17 @@ void MProp::pairwise_constraint_search(Agent const &agent1,
                   << curNode.nodes[0].f << '+'
                   << curNode.nodes[1].f << '='
                   << curNode.f << "] "
+                  << curNode.nodes[0].interval << ' '
+                  << curNode.nodes[1].interval << 'feasible='
                   << curNode.feasible << ", ("
                   << goal.nodes[0].id
                   << ',' << goal.nodes[1].id << ")\n";
-        auto v = visited.find(curNode.hash(map.get_size()));
+        auto v = visited.find(curNode.hash(map.get_size(), last_time, conf_ivls));
         if (v->second.second)
             continue;
         v->second.second = true;
         // auto parent(&close.emplace(curNode.hash(map.get_size()), curNode).first->second);
-        auto parent_hash = curNode.hash(map.get_size());
+        auto parent_hash = curNode.hash(map.get_size(), last_time, conf_ivls);
         close.emplace(parent_hash, curNode);
         if (curNode.id == goal.id)
         {
@@ -868,7 +1130,10 @@ void MProp::pairwise_constraint_search(Agent const &agent1,
                           << s.g << "], ["
                           << s.nodes[0].f << '+'
                           << s.nodes[1].f << '='
-                          << s.f << "] " << s.feasible << "\n";
+                          << s.f << "]"
+                          << s.nodes[0].interval << ' '
+                          << s.nodes[1].interval << ' '
+                          << "feasible=" << s.feasible << "\n";
                 add_open(s);
             }
             else{
@@ -887,61 +1152,48 @@ void MProp::pairwise_constraint_search(Agent const &agent1,
         return;
     }*/
 
-    std::array<std::deque<std::pair<std::array<double, 3>, Move>>, 2> good;
+    //std::array<std::deque<std::pair<std::array<double, 3>, Move>>, 2> good;
+    decltype(intervals) good;
     std::array<double, 2> ub = {CN_INFINITY, CN_INFINITY};
     for (auto const &path_pair : paths)
     {
         ub[0] = std::min(ub[1], path_pair[0].cost);
         ub[1] = std::min(ub[0], path_pair[1].cost);
     }
-
     for (unsigned i(0); i < 2; ++i)
     {
-        // unsigned other(i ? 0 : 1);
+        //unsigned other(i ? 0 : 1);
         for (auto const &ix : validivls[i])
         {
-            auto ivl(ivix[i][ix]);
-            IntervalSet permanent;
-            IntervalSet conditional;
-            double flimit(0);
-            for(auto const& v: intervals[i][ivl].first.unsafe_intervals){
-                auto f(IntervalMap::to_f(v.first));
-                if(fless(f, ub[i])){
-                    flimit = f;
-                    permanent += v.second;
-                }
-                else if(fgreater(f, ub[i])){
-                    break;
-                }
-                conditional += v.second;
-            }
-            // Remove only the intervals at the solvable f-cost (safe actions)
-            permanent -= intervals[i][ivl].first.safe_intervals[IntervalMap::to_index(ub[i])];
-            conditional -= intervals[i][ivl].first.safe_intervals[IntervalMap::to_index(ub[i])];
-            std::cout << "permanent\n";
-            for (auto const &iv : permanent.intervals)
+          auto ivl(ivix[i][ix]);
+          if (ivl)
+          {
+            auto j(intervals[i][ivl]);
+            //assert(GetHash(j.second) == ix);
+            if (j.first[0] <= j.first[2] &&
+                j.first[1] <= j.first[0])/* &&
+                j.first[0] >= lb[other])*/
             {
-                // good[i].push_back({{{f, iv.first, iv.second}}, intervals[i][ivl].second});
-                new_constraints[i].emplace_back(agent[i].id, iv.first, iv.second, intervals[i][ivl].second.id1, intervals[i][ivl].second.id2);
-                std::cout << std::setprecision(7) << flimit << ' ' << i << ' ' << ivl << ' ' << new_constraints[i].back() << "\n";
+              //j.first[0] = std::min((unsigned)lb[i],j.first[0]);
+              //std::cout << " included:" << GetHash(j.second) << "\n";
+              good[i].push_back(j);
             }
-            std::cout << "conditional\n";
-            for (auto const &iv : conditional.intervals)
-            {
-                // good[i].push_back({{{f, iv.first, iv.second}}, intervals[i][ivl].second});
-                new_constraints[i].emplace_back(agent[i].id, iv.first, iv.second, intervals[i][ivl].second.id1, intervals[i][ivl].second.id2);
-                std::cout << std::setprecision(7) << ub[i] << ' ' << i << ' ' << ivl << ' ' << new_constraints[i].back() << "\n";
-            }
+            //else
+            //{
+            //std::cout << "Pruning " << j << "\n";
+            //}
+          }
+           
         }
     }
-    /*for (unsigned k(0); k < 2; ++k)
+    for (unsigned k(0); k < 2; ++k)
     {
         for (auto const &act : good[k])
         {
-            new_constraints[k].emplace_back(agent[k].id, act.first[1], act.first[2], act.second.id1, act.second.id2);
+            new_constraints[k].emplace_back(agent[k].id, act.first[3], act.first[4], act.second.id1, act.second.id2);
             std::cout << new_constraints[k].back() << "\n";
         }
-    }*/
+    }
 }
 /* Note about pre-processing...
    0. Look at all edges (id by vertices - direction matters, but not time) in the entire map. For ones that have a possible conflict:

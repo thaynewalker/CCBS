@@ -17,8 +17,8 @@ void Heuristic::count(const Map &map, Agent const& agent)
     {
         curNode = find_min();
         h_values[curNode.id][agent.id] = curNode.g;
-        std::vector<Node> valid_moves = map.get_valid_moves(curNode.id);
-        for(auto move: valid_moves)
+        auto const& valid_moves = map.get_valid_moves(curNode.id);
+        for(auto const& move: valid_moves)
         {
             newNode.i = move.i;
             newNode.j = move.j;

@@ -1,4 +1,5 @@
 #include "map.h"
+#include "Map.h"
 
 bool Map::get_map(const char* FileName)
 {
@@ -6,20 +7,41 @@ bool Map::get_map(const char* FileName)
     tinyxml2::XMLDocument doc;
     if (doc.LoadFile(FileName) != tinyxml2::XMLError::XML_SUCCESS)
     {
-        std::cout << "Error opening XML file!" << std::endl;
-        return false;
-    }
-    root = doc.FirstChildElement(CNS_TAG_ROOT);
-    if (root)
-    {
-        map_is_roadmap = false;
-        return get_grid(FileName);
+        hog2::Map m(FileName);
+        if (m.map_name[0] == 0)
+        {
+            std::cerr << "File supplied is neither a hog2 map nor XML map file.\n";
+            return false;
+        }
+        width = m.GetMapWidth();
+        height = m.GetMapHeight();
+        grid.resize(m.GetMapHeight());
+        for (unsigned i(0); i < grid.size(); ++i)
+        {
+            grid[i].resize(m.GetMapWidth());
+            for (unsigned j(0); j < grid[i].size(); ++j)
+            {
+                grid[i][j] = !m.IsTraversable(j, i);
+            }
+        }
+        return get_grid();
     }
     else
     {
-        map_is_roadmap = true;
-        return get_roadmap(FileName);
+        root = doc.FirstChildElement(CNS_TAG_ROOT);
+        if (root)
+        {
+            map_is_roadmap = false;
+            if(read_grid(FileName))
+            return get_grid();
+        }
+        else
+        {
+            map_is_roadmap = true;
+            return get_roadmap(FileName);
+        }
     }
+    return false;
 }
 
 double Map::get_i(int id) const
@@ -38,7 +60,7 @@ double Map::get_j(int id) const
         return nodes[id].j;
 }
 
-bool Map::get_grid(const char* FileName)
+bool Map::read_grid(const char* FileName)
 {
 
     tinyxml2::XMLElement *root = nullptr, *map = nullptr, *element = nullptr, *mapnode = nullptr;
@@ -185,6 +207,9 @@ bool Map::get_grid(const char* FileName)
         std::cout << "Error! There is no tag 'grid' in xml-file!\n";
         return false;
     }
+}
+
+bool Map::get_grid(){
     size = width*height;
     std::vector<Step> moves;
     valid_moves.resize(height*width);

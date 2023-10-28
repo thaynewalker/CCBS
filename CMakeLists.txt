@@ -7,9 +7,9 @@ find_package(Boost COMPONENTS multi_index)
 include_directories( ${Boost_INCLUDE_DIRS} )
 include_directories( "." )
 
-#set( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17 -O2 -Wall -Wextra" )
 #set( CMAKE_CXX_COMPILER  "/usr/bin/g++-9")
 #set( CMAKE_C_COMPILER  "/usr/bin/gcc-9")
+#set( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17 -O3 -Wall -Wextra -flto" )
 set( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17 -Wall -Wextra -g" )
 set( CMAKE_EXE_LINKER_FLAGS "-static -static-libgcc -static-libstdc++" )
 
@@ -25,6 +25,8 @@ set( SOURCE_FILES
      task.cpp
      structs.cpp
      cbs.cpp 
+     Map.cpp
+     ScenarioLoader.cpp
 	simplex/columnset.cpp
 	simplex/constraint.cpp
 	simplex/matrix.cpp
@@ -42,6 +44,8 @@ set( HEADER_FILES
      sipp.h 
      task.h
      cbs.h
+     Map.h
+     ScenarioLoader.h
 	 structs.h
 	 simplex/columnset.h
 	 simplex/constraint.h

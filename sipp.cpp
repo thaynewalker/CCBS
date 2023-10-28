@@ -14,7 +14,7 @@ void SIPP::clear()
 void SIPP::find_successors(Node const& curNode, const Map &map, std::list<Node> &succs, Heuristic &h_values, Node const& goal)
 {
     Node newNode;
-    std::vector<Node> valid_moves = map.get_valid_moves(curNode.id);
+    auto const& valid_moves = map.get_valid_moves(curNode.id);
     for(auto move : valid_moves)
     {
         newNode.i = move.i;
@@ -249,7 +249,7 @@ void SIPP::make_constraints(std::list<Constraint> const& cons)
     {
         if(con.positive == false)
         {
-            if(con.id1 == con.id2) // wait consatraint
+            if(con.id1 == con.id2) // wait constraint
                 add_collision_interval(con.id1, std::make_pair(con.t1, con.t2));
             else
                 add_move_constraint(Move(con));
@@ -346,7 +346,7 @@ void SIPP::get_endpoints(int node_id, double node_i, double node_j, double t1, d
     else
     {
         for(unsigned int k = 0; k < collision_intervals[node_id].size(); k++)
-        {    
+        {
             unsigned int i(0);
             while(i < nodes.size())
             {
@@ -380,6 +380,7 @@ void SIPP::get_endpoints(int node_id, double node_i, double node_j, double t1, d
                     k = 0;
                 }
                 i++;
+                //std::cout << "i " << i << " nodes " << nodes.size() << "\n";
             }
         }
     }
@@ -393,7 +394,7 @@ void SIPP::get_endpoints(int node_id, double node_i, double node_j, double t1, d
     return;
 }
 
-double SIPP::check_endpoint(Node start, Node goal)
+double SIPP::check_endpoint(Node start, Node const& goal)
 {
     double cost = Util::distance(start,goal);//sqrt(pow(start.i - goal.i, 2) + pow(start.j - goal.j, 2));
     if(start.g + cost < goal.interval.first)
@@ -417,9 +418,9 @@ Path SIPP::find_path(Agent const& agent, const Map &map, std::list<Constraint> c
     this->agent = agent;
     make_constraints(cons);
 
-    std::vector<Node> starts, goals;
-    std::vector<Path> parts, results, new_results;
-    Path part, result;
+    static std::vector<Node> starts, goals; starts.clear(); goals.clear();
+    static std::vector<Path> parts, results, new_results; parts.clear(); results.clear(); new_results.clear();
+    Path result;
     int expanded(0);
     if(!landmarks.empty())
     {

@@ -1,4 +1,5 @@
 #include "structs.h"
+#include <iomanip>
 
 bool Util::time_of_conflict(double& ctime, double m1i1, double m1j1, double m1i2, double m1j2, double m1t1, double m1t2,
     double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2, double precision)
@@ -66,10 +67,10 @@ bool Util::check_conflict(double m1i1, double m1j1, double m1i2, double m1j2, do
     double a(v*v);
     double b(w*v);
     double dscr(b*b - a*c);
-    if(dscr - precision < 0)
+    if(dscr < -CN_PRECISION) // Less than 0
         return false;
     double ctime = (b - sqrt(dscr))/a;
-    if(ctime > -precision && ctime < std::min(m2t2,m1t2) - m1t1 + precision)
+    if(ctime > -CN_PRECISION && ctime < std::min(m2t2,m1t2) - m1t1 - precision)
         return true;
     return false;
 }
@@ -85,7 +86,7 @@ std::pair<double,double> Util::safe_time(double m1i1, double m1j1, double m1i2, 
         double delta(m2t2 - m1t1);
         while (delta > precision)
         {
-            if (!check_conflict(m1i1, m1j1, m1i2, m1j2, m1t1, m1t2, m2i1, m2j1, m2i2, m2j2, m2t1, m2t2, precision))
+            if (!check_conflict(m1i1, m1j1, m1i2, m1j2, m1t1, m1t2, m2i1, m2j1, m2i2, m2j2, m2t1, m2t2))
             {
                 m1t1 += delta;
                 m1t2 += delta;
@@ -95,7 +96,7 @@ std::pair<double,double> Util::safe_time(double m1i1, double m1j1, double m1i2, 
                 m1t1 -= delta;
                 m1t2 -= delta;
             }
-            if (m1t1 > m2t2 + precision)
+            if (m1t1 > m2t2 + CN_EPSILON)
             {
                 m1t1 = m2t2;
                 m1t2 = m1t1 + duration;
@@ -104,7 +105,7 @@ std::pair<double,double> Util::safe_time(double m1i1, double m1j1, double m1i2, 
             delta /= 2.0;
         }
 
-        if (delta < precision*2 && !check_conflict(m1i1, m1j1, m1i2, m1j2, m1t1, m1t2, m2i1, m2j1, m2i2, m2j2, m2t1, m2t2, precision))
+        if (delta < precision*2 && !check_conflict(m1i1, m1j1, m1i2, m1j2, m1t1, m1t2, m2i1, m2j1, m2i2, m2j2, m2t1, m2t2))
         {
             m1t1 = fmin(m1t1 + delta * 2, m2t2);
             m1t2 = m1t1 + duration;
@@ -117,13 +118,13 @@ std::pair<double,double> Util::safe_time(double m1i1, double m1j1, double m1i2, 
 std::pair<double,double> Util::conflict_time(double m1i1, double m1j1, double m1i2, double m1j2, double m1t1, double m1t2,
     double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2, double precision)
 {
-    if (check_conflict(m1i1, m1j1, m1i2, m1j2, m1t1, m1t2, m2i1, m2j1, m2i2, m2j2, m2t1, m2t2))
+    if (check_conflict(m1i1, m1j1, m1i2, m1j2, m1t1, m1t2, m2i1, m2j1, m2i2, m2j2, m2t1, m2t2, CN_EPSILON))
     {
-        precision /= 2.0;
         double startTime(m1t1);
         double duration(m1t2 - m1t1);
         double delta(m2t2 - m1t1);
-        while (delta > precision)
+        double precision_2(precision / 2);
+        while (delta > precision_2)
         {
             if (check_conflict(m1i1, m1j1, m1i2, m1j2, m1t1, m1t2, m2i1, m2j1, m2i2, m2j2, m2t1, m2t2, precision))
             {
@@ -143,14 +144,26 @@ std::pair<double,double> Util::conflict_time(double m1i1, double m1j1, double m1
             }
             delta /= 2.0;
         }
+        //std::cout <<std::setprecision(12) << m1t1 << '\n';
 
-        if (delta < precision*2 && check_conflict(m1i1, m1j1, m1i2, m1j2, m1t1, m1t2, m2i1, m2j1, m2i2, m2j2, m2t1, m2t2, precision))
+        // Final check uses greater precision
+        if (delta < precision && check_conflict(m1i1, m1j1, m1i2, m1j2, m1t1, m1t2, m2i1, m2j1, m2i2, m2j2, m2t1, m2t2, precision))
         {
-            m1t1 = fmin(m1t1 + delta * 2, m2t2);
-            m1t2 = m1t1 + duration;
+            m1t1 = fmin(m1t1 + delta*2, m2t2);
+            //std::cout << "now " << m1t1 << '\n';
+            //m1t2 = m1t1 + duration;
         }
-        return {startTime, m1t1};
+        //std::cout << startTime << ' ' << m1t1 << ' ' << (startTime-m1t1) << '\n';
+        if(startTime < m1t1){
+            return {startTime, m1t1};
+        }else if(startTime-m1t1 < precision){
+            return {m1t1, startTime};
+        }//else{
+       //     return {CN_INFINITY, -CN_INFINITY};
+       // }
     }
+   //std::cout << "Conflict " <<  (check_conflict(m1i1, m1j1, m1i2, m1j2, m1t1, m1t2, m2i1, m2j1, m2i2, m2j2, m2t1, m2t2)) << '\n';
+   //std::cout << "Conflict " <<  (check_conflict(m1i1, m1j1, m1i2, m1j2, m1t1, m1t2, m2i1, m2j1, m2i2, m2j2, m2t1, m2t2,1e-8)) << '\n';
     return {CN_INFINITY, -CN_INFINITY};
 }
 
@@ -473,4 +486,72 @@ void IntervalMap::get(double f, Intervals& ivls)
         }
     }
 */
+}
+
+uint64_t NodePair::hash(int size, double last_constraint, std::array<std::map<int,std::vector<double>>,2>& ids)const
+{
+    // No duplicate detection if inside the constraint range
+    if (fless(std::min(nodes[0].g, nodes[1].g), last_constraint))
+    {
+        return nodes[0].hash(size) + 0xffffffff * uint64_t(nodes[1].hash(size)) + 0x1000000000000000 * uint64_t(feasible);
+    }
+    auto rel_time(nodes[0].g - nodes[1].g);
+    // If they are at the same time, just use the ids
+    if (fequal(rel_time, 0.0))
+    {
+        return nodes[0].id + 0xffffffff * uint64_t(nodes[1].id) + 0x1000000000000000 * uint64_t(feasible);
+    }
+
+    // Get the interval id of the move with larger time/cost
+    if (fgreater(rel_time, 0))
+    {
+        int iid(-1);
+        auto ref(ids[0].find(nodes[0].id));
+        if (ref == ids[0].end())
+        {
+            ids[0][nodes[0].id].push_back(rel_time);
+            iid = 0;
+        }
+        else
+        {
+            for (unsigned i(0); i < ref->second.size(); ++i)
+            {
+                if (fequal(rel_time, ref->second[i]))
+                {
+                    iid = i;
+                    break;
+                }
+            }
+        }
+        if (iid == -1)
+        {
+            iid = ids[0][nodes[0].id].size();
+            ids[0][nodes[0].id].push_back(rel_time);
+        }
+        return nodes[0].id + iid * size + 0xffffffff * uint64_t(nodes[1].id) + 0x1000000000000000 * uint64_t(feasible);
+    }
+    int iid(-1);
+    auto ref(ids[1].find(nodes[1].id));
+    if (ref == ids[1].end())
+    {
+        ids[1][nodes[1].id].push_back(-rel_time);
+        iid = 0;
+    }
+    else
+    {
+        for (unsigned i(0); i < ref->second.size(); ++i)
+        {
+            if (fequal(-rel_time, ref->second[i]))
+            {
+                iid = i;
+                break;
+            }
+        }
+    }
+    if (iid == -1)
+    {
+        iid = ids[1][nodes[1].id].size();
+        ids[1][nodes[1].id].push_back(-rel_time);
+    }
+    return nodes[0].id + 0xffffffff * uint64_t(nodes[1].id + iid * size) + 0x1000000000000000 * uint64_t(feasible);
 }

@@ -17,7 +17,7 @@ class Task
 private:
     std::vector<Agent> agents;
 public:
-    bool get_task(const char* FileName, int k=-1);
+    bool get_task(const char* FileName, int k=-1, Map const*const map=nullptr);
     unsigned int get_agents_size() const { return agents.size(); }
     void make_ids(int width);
     void make_ij(const Map &map);

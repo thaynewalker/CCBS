@@ -47,7 +47,7 @@ struct Node
     int     id;
     double  f, g, i, j;
     Node const*   parent;
-    Interval interval;
+    Interval interval; // Defines the wait action interval. Ignored otherwise.
     int interval_id;
     int hash(int size)const{return id+interval_id*size;}
     Node(int _id = -1, double _f = -1, double _g = -1, double _i = -1, double _j = -1, Node* _parent = nullptr, double begin = -1, double end = -1)
@@ -64,7 +64,7 @@ struct Node
     }
     friend std::ostream& operator <<(std::ostream& os, const Node& n)
     {
-        os << "<Node id="<<n.id<<" g=" << n.g << " f=" << n.f <<'>';
+        os << "<Node id="<<n.id<<" g=" << n.g << " f=" << n.f << " i=" <<n.interval <<'>';
         return os;
     }
 };
@@ -75,7 +75,8 @@ struct NodePair
     double f, g;
     NodePair const* parent;
     uint64_t id;
-    uint64_t hash(int size)const{return nodes[0].hash(size) + 0xffffffff * uint64_t(nodes[1].hash(size)) + 0x1000000000000000 * uint64_t(feasible);}
+    // TODO: Make the interval ids be temporally-relative
+    uint64_t hash(int size, double last_constraint, std::array<std::map<int,std::vector<double>>,2>& ids)const;
     std::array<Interval,2> conflict_intervals;
     bool feasible;
     NodePair(Node const &n1,
@@ -250,7 +251,7 @@ struct Conflict
     }
     friend std::ostream& operator <<(std::ostream& os, const Conflict& c)
     {
-        os << "<Conflict: a1=" << c.agent1 << " move1=" << c.move1 << "a2=" << c.agent2 << " move2=" << c.move2 << " t=" << c.t <<">";
+        os << "<Conflict: a1=" << c.agent1 << " move1=" << c.move1 << " a2=" << c.agent2 << " move2=" << c.move2 << " t=" << c.t <<">";
         return os;
     }
 };
@@ -289,24 +290,24 @@ struct CBS_Node
         semicard_conflicts.clear();
         cardinal_conflicts.clear();
     }
-    std::vector<sPath> get_paths(int size) const
+    std::vector<sPath> get_paths() const
     {
         CBS_Node const* node(this); 
-        std::vector<sPath> lpaths(size);
+        std::vector<sPath> lpaths(node->paths.size());
         while(node->parent != nullptr)
         {
-            if(node->paths.begin()->agentID > -1 && node->paths.begin()->agentID < size && lpaths.at(node->paths.begin()->agentID).nodes.empty())
+            if(node->paths.begin()->agentID > -1 && node->paths.begin()->agentID < node->paths.size() && lpaths.at(node->paths.begin()->agentID).nodes.empty())
                 lpaths.at(node->paths.begin()->agentID) = *node->paths.begin();
             node = node->parent;
         }
-        for(unsigned int i = 0; i < node->paths.size(); i++)
+        for(unsigned int i = 0; i < lpaths.size(); i++)
             if(lpaths.at(i).nodes.empty())
                 lpaths.at(i) = node->paths.at(i);
         return lpaths;
     }
     friend std::ostream& operator <<(std::ostream& os, const CBS_Node& node)
     {
-        os << "<CBS_Node: " << node.id_str << " f/g=" << node.cost << " h=" << node.h << " paths=" << node.get_paths(2) << " cons=" << node.constraints <<">";
+        os << "<CBS_Node: " << node.id_str << " f/g=" << node.cost << " h=" << node.h << " paths=" << node.get_paths() << " cons=" << node.constraints <<">";
         return os;
     }
 
@@ -486,12 +487,39 @@ struct Solution
     double low_level_expanded;
     int cardinal_solved;
     int semicardinal_solved;
+    int bc_used;
+    int bp_used;
+    int dj_used;
+    int bc_third_party_used;
     std::chrono::duration<double> time;
     std::chrono::duration<double> init_time;
     std::vector<sPath> paths;
     Solution(double _flowtime = -1, double _makespan = -1, std::vector<sPath> _paths = {})
-        : flowtime(_flowtime), makespan(_makespan), paths(_paths) { init_cost = -1; constraints_num = 0; low_level_expanded = 0; low_level_expansions = 0; cardinal_solved = 0; semicardinal_solved = 0; max_constraints = 0;}
-    ~Solution() { paths.clear(); found = false;}
+        : found(false),
+          flowtime(_flowtime),
+          makespan(_makespan),
+          check_time(0.0),
+          init_cost(-1),
+          constraints_num(0),
+          max_constraints(0),
+          high_level_expanded(0),
+          high_level_generated(0),
+          low_level_expansions(0),
+          low_level_expanded(0),
+          cardinal_solved(0),
+          semicardinal_solved(0),
+          bc_used(0),
+          bp_used(0),
+          dj_used(0),
+          bc_third_party_used(0),
+          paths(_paths)
+    {
+    }
+    ~Solution()
+    {
+        paths.clear();
+        found = false;
+    }
 };
 
 class Vector2D {
@@ -560,14 +588,14 @@ static inline double distance(Node const& a, Node const& b){
 }
 
 bool check_conflict(double m1i1, double m1j1, double m1i2, double m1j2, double m1t1, double m1t2,
-    double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2, double precision=CN_PRECISION);
+    double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2, double precision=CN_EPSILON);  // Check conflict with less precision
 bool time_of_conflict(double& ctime, double m1i1, double m1j1, double m1i2, double m1j2, double m1t1, double m1t2,
     double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2, double precision=CN_PRECISION);
 
 Interval safe_time(double m1i1, double m1j1, double m1i2, double m1j2, double m1t1, double m1t2,
     double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2, double precision=CN_PRECISION);
 Interval conflict_time(double m1i1, double m1j1, double m1i2, double m1j2, double m1t1, double m1t2,
-    double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2, double precision=CN_PRECISION);
+    double m2i1, double m2j1, double m2i2, double m2j2, double m2t1, double m2t2, double precision=CN_PRECISION); // Estimate interval with greater precision
 
 }
 

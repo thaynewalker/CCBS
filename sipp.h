@@ -34,7 +34,7 @@ private:
     void add_move_constraint(Move const& move);
     //std::vector<Node> get_endpoints(int node_id, double node_i, double node_j, double t1, double t2);
     void get_endpoints(int node_id, double node_i, double node_j, double t1, double t2, std::vector<Node>& nodes, bool first=false, bool last=false);
-    double check_endpoint(Node start, Node goal);
+    double check_endpoint(Node start, Node const& goal);
 
     std::unordered_map<int, Node> close;
     //std::list<Node> open;
