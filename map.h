@@ -1,45 +1,253 @@
-#ifndef MAP_H
-#define MAP_H
+/*
+ * $Id: map.h,v 1.20 2007/03/07 22:01:05 nathanst Exp $
+ *
+ *  Modified by Thayne Walker 2017.
+ *
+ *
+ * This file is part of HOG.
+ *
+ * HOG is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ * 
+ * HOG is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ * 
+ * You should have received a copy of the GNU General Public License
+ * along with HOG; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ */ 
 
+// HOG File
+
+#ifndef HOG2_MAP_H
+#define HOG2_MAP_H
+
+static const double ONE = 1.0;
+static const double TWO = 2.0;
+static const double ROOT_TWO = 1.414213562;//1.5f?
+static const double ONE_OVER_ROOT_TWO = 1.0/ROOT_TWO;//0.707106781f;
+
+#include <cassert>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <unistd.h>
 #include <iostream>
-#include <string>
-#include <algorithm>
-#include <sstream>
-#include <fstream>
-#include <vector>
-#include "tinyxml2.h"
-#include "const.h"
-#include "structs.h"
+#include <stdint.h>
 
-class Map
-{
-private:
-    std::vector<std::vector<int>> grid;
-    std::vector<gNode> nodes;
-    std::vector<std::vector<Node>> valid_moves;
-    int  height, width, size;
-    int  connectedness;
-    double agent_size;
-    bool map_is_roadmap;
-    bool check_line(int x1, int y1, int x2, int y2);
-    bool read_grid(const char* FileName);
-    bool get_grid();
-    bool get_roadmap(const char* FileName);
-public:
-    Map(double size, int k){ agent_size = size; connectedness = k; }
-    ~Map(){}
-    int  get_size() const { return size; }
-    bool get_map(const char* FileName);
-    bool is_roadmap() const {return map_is_roadmap;}
-    bool cell_is_obstacle(int i, int j) const;
-    int  get_width() const {return width;}
-    gNode get_gNode(int id) const {if(id < int(nodes.size())) return nodes[id]; return gNode();}
-    int  get_id(int i, int j) const;
-    double get_i (int id) const;
-    double get_j (int id) const;
-    std::vector<Node> const& get_valid_moves(int id) const;
-    void print_map();
-    void printPPM();
+namespace hog2 {
+enum tTileset {
+	kFall,
+	kFallTile,
+	kWinter,
+	kWinterTile,
+	kFast,
+	kBitmap
 };
 
-#endif // MAP_H
+enum tDisplay {
+	kPolygons,
+	kLines,
+	kPoints
+};
+
+// types of ground
+//  bit definition:
+//  low 4 bits are subcategories
+//  high bits are large categories
+
+const int terrainBits = 4;
+
+enum tTerrain {
+	kOutOfBounds =0x0, // not part of map
+	kOutOfBounds2=0x1, // not part of map - different color
+	kWater=0x2,     // water
+	kGround=0x20,     // ground
+	kSwamp=0x21,
+	kGrass=0x22,
+	kBlight=0x23,
+	kTrees=0x3,
+	kUndefined=0x40 // mixed type due to split tile
+};
+
+inline bool CanPass(long a, long b)
+{ return (((a&b)&0xF0) != 0); }
+
+// ground split types
+enum tSplit {
+	kNoSplit=0,
+	kForwardSplit=1, // ie like forward slash
+	kBackwardSplit=2     // ie like back slash
+};
+
+// specifying which side of the split you want
+enum tSplitSide {
+	kWholeTile = 1,
+	kLeftSide = 2,
+	kRightSide = 3
+};
+
+enum tEdge {
+	kInternalEdge,
+	kLeftEdge,
+	kRightEdge,
+	kTopEdge,
+	kBottomEdge
+};
+
+// other constants
+enum {
+	kUndefinedHeight = -999
+};
+
+const int kNoGraphNode = -1;
+
+// corner types
+enum tCorner {
+	kNone = 0,
+	kTopLeft = 1,
+	kTopRight = 2,
+	kBottomLeft = 3,
+	kBottomRight = 4
+};
+
+class halfTile {
+public:
+	halfTile();
+	
+	long corners[3];
+	tTerrain type;
+	long node;
+};
+
+class Tile {
+public:
+	Tile();
+	halfTile tile1, tile2;
+	tSplit split;
+};
+
+enum tMapType {
+	kOctile,
+	kOctileCorner,
+	kSokoban,
+	kRaw
+};
+
+/*
+ *
+ * All the set/get functions should be fairly obvious, with the following
+ * behavior:
+ *
+ * Setting the height/type without a split for a tile will reset it to be a
+ * non-split tile.
+ *
+ * If you specify a split for a tile that is not split, 
+ */
+
+/**
+ * A tile-based representation of the world.
+ */
+
+class Map {
+public:
+	Map(long width, long height);
+	Map(const char *filename);
+	Map(Map *);
+	Map(FILE *);
+	Map(std::istringstream &data);
+	~Map();
+	void Load(const char *filename);
+	void Load(FILE *f);
+	void setSizeMultipler(int _sizeMultiplier)
+	{ sizeMultiplier = _sizeMultiplier; }
+	void Scale(long newWidth, long newHeight);
+	void Trim();
+	void Save(std::stringstream &data);
+	void Save(const char *filename);
+	void Save(FILE *f);
+	Map *Clone() { return new Map(this); }
+	const char *GetMapName();
+	void Print(int scale = 1)const;
+	/** return the width of the map */
+	inline long GetMapWidth() const { return width; }
+	/** return the height of the map */
+	inline long GetMapHeight() const { return height; }
+	
+	void SetTileSet(tTileset ts);
+	tTileset GetTileSet();
+	
+	Tile &GetTile(long x, long y);
+	
+	tSplit GetSplit(long x, long y) const;
+	void SetSplit(long x, long y, tSplit split);
+	
+	
+	// returns kUndefined if tile is split and you request kWholeTile
+	long GetTerrainType(long x, long y, tSplitSide split = kWholeTile) const;
+	long GetTerrainType(long x, long y, tEdge side) const;
+	void SetTerrainType(int32_t x1, int32_t y1,
+						int32_t x2, int32_t y2, tTerrain t);
+	
+	// if tile is not split and you specify a split side, nothing happens
+	// if tile is split and you specify kWholeTile, the split remains,
+	// and the terrain is applied to both sides
+	void SetTerrainType(long x, long y, tTerrain type, tSplitSide split = kWholeTile);
+	
+	// returns kUndefinedHeight if the tile is split and you specify
+	// the whole tile
+	long GetHeight(long x, long y, tSplitSide split = kWholeTile);
+	
+	// if you specify a split, and the tile isn't split that direction,
+	// the tile will be split that direction, and then the height applied
+	void SetHeight(long x, long y, long height, tSplitSide split = kWholeTile);
+	
+	// returns kUndefinedHeight if the split is inconsistant with the tile type
+	long GetCornerHeight(long x, long y, tCorner which, tEdge edge) const;
+	long GetCornerHeight(long x, long y, tCorner which, tSplitSide split = kWholeTile) const;
+	void SetCornerHeight(long x, long y, tCorner which, long height, tSplitSide split = kWholeTile);
+	
+	
+	// ===============================================
+	void SmoothSetRectHeight(long x1, long y1, long x2, long y2, long h, tTerrain type = kGround);
+	void SetRectHeight(long x1, long y1, long x2, long y2, long h, tTerrain type = kGround);
+	bool AdjacentEdges(long x, long y, tEdge edge) const;
+	bool AdjacentCorners(long x, long y, tCorner corner) const;
+	// returns whether we can step between two locations or not
+	bool CanStep(long x1, long y1, long x2, long y2) const;
+	inline bool IsTraversable(long x, long y) const { return x >= 0 && x < width && y >= 0 && y < height && (GetTerrainType(x, y) & 0x20); }
+
+	bool LineOfSight(int x, int y, int _x, int _y) const;
+
+	float GetEdgeWidthX(int x, int y);
+	float GetEdgeWidthY(int x, int y);
+	
+	int GetNodeNum(int x, int y, tCorner c = kNone);
+	void SetNodeNum(int num, int x, int y, tCorner c = kNone);
+	int GetRevision() { return revision; }
+	char map_name[128];
+private:
+	void loadRaw(FILE *f, int height, int width);
+	void loadOctile(FILE *f, int height, int width);
+	void loadOctileCorner(FILE *f, int height, int width);
+	void saveOctile(FILE *f);
+	void saveRaw(FILE *f);
+	bool tryLoadRollingStone(FILE *f);
+	bool tryDragonAge(FILE *f);
+	bool isLegalStone(char c);
+	void paintRoomInside(int x, int y);
+	int width, height;
+        bool noobs=false;
+	Tile **land;
+	mutable bool updated;
+	int sizeMultiplier;
+	int revision=0;
+	tMapType mapType;
+	tTileset tileSet;
+}; // end class
+}; // end namespace
+#endif

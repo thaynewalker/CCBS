@@ -23,6 +23,7 @@ public:
     int     connectdness;
     double  agent_size;
     double  timelimit;
+    bool use_trdp;
 };
 
 #endif // CONFIG_H

@@ -20,6 +20,8 @@
 using boost::multi_index_container;
 using namespace boost::multi_index;
 
+typedef std::pair<int, double> Trd;
+typedef std::set<Trd> TrdSet;
 typedef std::pair<double, double> Interval;
 typedef std::deque<std::pair<double, double>> Intervals;
 
@@ -49,6 +51,7 @@ struct Node
     Node const*   parent;
     Interval interval; // Defines the wait action interval. Ignored otherwise.
     int interval_id;
+    TrdSet const * trdList;
     int hash(int size)const{return id+interval_id*size;}
     Node(int _id = -1, double _f = -1, double _g = -1, double _i = -1, double _j = -1, Node* _parent = nullptr, double begin = -1, double end = -1)
         :id(_id), f(_f), g(_g), i(_i), j(_j), parent(_parent), interval(std::make_pair(begin, end)) {interval_id = 0;}
@@ -175,7 +178,7 @@ struct Constraint
         : agent(_agent), t1(_t1), t2(_t2), id1(_id1), id2(_id2), positive(_positive) {}
     friend std::ostream& operator <<(std::ostream& os, const Constraint& con)
     {
-        os<<"<CON: a=" << con.agent<<" t1="<<con.t1<<" t2="<<con.t2<<" id1="<<con.id1<<" id2="<<con.id2<<" pos="<<con.positive<<'>';
+        os<<'<' << (con.positive?"POS":"CON") << ": a=" << con.agent<<" id1="<<con.id1<<" id2="<<con.id2<<" t1="<<con.t1<<" t2="<<con.t2<<'>';
         return os;
     }
     bool operator <(const Constraint& other) const
@@ -236,6 +239,44 @@ struct Step
     Step(int _i = 0, int _j = 0, int _id = 0, double _cost = -1.0): i(_i), j(_j), id(_id), cost(_cost) {}
 };
 
+struct TRDConflict {
+  TRDConflict(double s1, double s2, double o)
+      : interval(std::make_pair(s1, s2)), offset(o) {}
+  friend std::ostream& operator <<(std::ostream& os, const TRDConflict& con)
+  {
+    os<<'<' << "TRD" << " ivl="<<con.interval<<" offset="<<con.offset<<'>';
+    return os;
+  }
+  bool operator<(TRDConflict const &other) const {
+    return interval == other.interval ? offset < other.offset
+                                      : interval < other.interval;
+  }
+  Interval interval;
+  double offset;
+};
+
+struct TRDConstraint : public TRDConflict
+{
+  TRDConstraint(double s1, double s2, double o, int a)
+      : TRDConflict(s1, s2, o), agent(a) {}
+  TRDConstraint(TRDConflict const &c, int a)
+      : TRDConstraint(c.interval.first, c.interval.second, c.offset, a) {}
+  friend std::ostream &operator<<(std::ostream &os, const TRDConstraint &con) {
+    os << '<' << "TRD a=" << con.agent << " ivl=" << con.interval
+       << " offset=" << con.offset << '>';
+    return os;
+  }
+  bool operator<(TRDConstraint const &other) const {
+    return interval == other.interval ? offset < other.offset
+                                      : interval < other.interval;
+  }
+
+  int agent;
+};
+
+typedef std::set<TRDConstraint> TRDConstraintSet;
+typedef std::set<TRDConflict> TRDConflictSet;
+
 struct Conflict
 {
     int agent1, agent2;
@@ -261,6 +302,7 @@ struct CBS_Node
     std::vector<sPath> paths;
     CBS_Node* parent;
     std::list<Constraint> constraints;
+    TRDConstraintSet trd_constraints;
     Constraint positive_constraint;
     CostConstraint cost_constraint;
     int id;
@@ -307,7 +349,7 @@ struct CBS_Node
     }
     friend std::ostream& operator <<(std::ostream& os, const CBS_Node& node)
     {
-        os << "<CBS_Node: " << node.id_str << " f/g=" << node.cost << " h=" << node.h << " paths=" << node.get_paths() << " cons=" << node.constraints <<">";
+        os << "<CBS_Node: " << node.id_str << " f/g=" << node.cost << " h=" << node.h << " paths=" << node.get_paths() << " cons=" << node.constraints << " pos=" << node.positive_constraint <<">";
         return os;
     }
 
@@ -491,6 +533,8 @@ struct Solution
     int bp_used;
     int dj_used;
     int bc_third_party_used;
+    int loops_found;
+    int loop_bypasses;
     std::chrono::duration<double> time;
     std::chrono::duration<double> init_time;
     std::vector<sPath> paths;
@@ -512,7 +556,9 @@ struct Solution
           bp_used(0),
           dj_used(0),
           bc_third_party_used(0),
-          paths(_paths)
+          paths(_paths),
+          loops_found(0),
+          loop_bypasses(0)
     {
     }
     ~Solution()

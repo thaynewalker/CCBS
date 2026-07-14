@@ -6,6 +6,7 @@ void SIPP::clear()
     close.clear();
     collision_intervals.clear();
     landmarks.clear();
+    trd_constraints.clear();
     constraints.clear();
     visited.clear();
     path.cost = -1;
@@ -13,6 +14,8 @@ void SIPP::clear()
 
 void SIPP::find_successors(Node const& curNode, const Map &map, std::list<Node> &succs, Heuristic &h_values, Node const& goal)
 {
+    auto cur_hash(curNode.hash(map.get_size()));
+    auto curr_details(visited.find(cur_hash));
     Node newNode;
     auto const& valid_moves = map.get_valid_moves(curNode.id);
     for(auto move : valid_moves)
@@ -46,10 +49,11 @@ void SIPP::find_successors(Node const& curNode, const Map &map, std::list<Node> 
         {
             newNode.interval_id = id; // Needed for computing hash
             id++;
-            auto it = visited.find(newNode.hash(map.get_size()));
+            auto hash(newNode.hash(map.get_size()));
+            auto it = visited.find(hash);
             if(it != visited.end())
             {
-                if(it->second.second)
+                if(it->second.visited)
                 {
                     continue;
                 }
@@ -77,20 +81,70 @@ void SIPP::find_successors(Node const& curNode, const Map &map, std::list<Node> 
             {
                 continue;
             }
+            // Prune this node if it is a temporally-relative duplicate.
+            auto ptr(curr_details->second.trdList);
+            if (ptr) {
+              bool match(false);
+              for (auto const &trd : *ptr) {
+                if (hash == trd.first &&
+                     (trd.second - newNode.g) < CN_EPSILON) {
+                  match = true;
+                  break; // This is a temporally-relative duplicate! Skip!
+                }
+              }
+              if (match)
+                continue;
+            }
+            static std::set<Trd> trd_matches;
+            trd_matches.clear();
+            for(auto const& trdc: trd_constraints){
+                if(trdc.interval.first <= newNode.g && trdc.interval.second >= newNode.g) {
+                    trd_matches.emplace(hash, curNode.g + trdc.offset);
+                }
+            }
             if(it != visited.end())
             {
-                if(it->second.first - CN_EPSILON < newNode.g)
+                if(it->second.g - CN_EPSILON < newNode.g)
                 {
                     continue;
                 }
-                else
-                {
-                    it->second.first = newNode.g;
+                else if(fabs(it->second.g - newNode.g) < CN_EPSILON && it->second.trdList)
+                { // Tie break toward smaller trdlist
+                  if (curr_details->second.trdList &&
+                      it->second.trdList->size() <
+                          trd_matches.size() +
+                              curr_details->second.trdList->size())
+                  {
+                    continue;
+                  }
                 }
+
+                it->second.g = newNode.g;
+                TrdSet* ptr(curr_details->second.trdList);
+                if (trd_matches.size()) {
+                  if (curr_details->second.trdList) {
+                    // Append to inherited TRDs
+                    trd_matches.insert(curr_details->second.trdList->begin(),
+                                       curr_details->second.trdList->end());
+                  }
+                  trdLists[hash] = trd_matches;
+                  ptr = &trdLists[hash];
+                }
+                it->second.trdList = ptr;
             }
             else
             {
-                visited.emplace(newNode.hash(map.get_size()), std::make_pair(newNode.g, false));
+                TrdSet* ptr(curr_details->second.trdList);
+                if (trd_matches.size()) {
+                  if (ptr) {
+                    // Append to inherited TRDs
+                    trd_matches.insert(curr_details->second.trdList->begin(),
+                                       curr_details->second.trdList->end());
+                  }
+                  trdLists[hash] = trd_matches;
+                  ptr = &trdLists[hash];
+                }
+                visited.emplace(hash, Record(newNode.g, false, ptr));
             }
 
             if(goal.id == agent.goal_id) //perfect heuristic is known
@@ -162,6 +216,7 @@ std::vector<Node> const& SIPP::reconstruct_path(Node curNode)
             break;
         if(fabs(path.nodes[j].g - path.nodes[i].g - Util::distance(path.nodes[j], path.nodes[i])) > CN_EPSILON)
         {
+            // Construct a wait action to account for arriving at a node later.
             Node add = path.nodes[i];
             add.g = path.nodes[j].g - Util::distance(path.nodes[j], path.nodes[i]);
             path.nodes.emplace(path.nodes.begin() + j, add);
@@ -285,18 +340,34 @@ std::vector<Path> SIPP::find_partial_path(std::vector<Node> const& starts, std::
     int pathFound(0);
     for(auto s:starts)
     {
-        s.parent = nullptr;
-        open.insert(s);
-        visited.emplace(s.hash(map.get_size()), std::make_pair(s.g, false));
+        // Check if this start node violates a constraint.
+        auto colls_it = collision_intervals.find(s.id);
+        bool keep(true);
+        if(colls_it != collision_intervals.end())
+        {
+            for(unsigned int i = 0; i < colls_it->second.size(); i++)
+            {
+              if (fgeq(s.g, colls_it->second[i].first) &&
+                  fleq(s.g, colls_it->second[i].second)) {
+                keep = false;
+                break;
+              }
+            }
+        }
+        if (keep) {
+          s.parent = nullptr;
+          open.insert(s);
+          visited.emplace(s.hash(map.get_size()), Record(s.g, false, nullptr));
+        }
     }
     Node curNode;
     while(!open.empty())
     {
         curNode = find_min();
         auto v = visited.find(curNode.hash(map.get_size()));
-        if(v->second.second)
+        if(v->second.visited)
             continue;
-        v->second.second = true;
+        v->second.visited = true;
         auto parent = &close.emplace(curNode.hash(map.get_size()), curNode).first->second;
         if(curNode.id == goals[0].id)
         {
@@ -412,156 +483,151 @@ double SIPP::check_endpoint(Node start, Node const& goal)
         return start.g + cost;
 }
 
-Path SIPP::find_path(Agent const& agent, const Map &map, std::list<Constraint> const& cons, Heuristic &h_values, double ub)
-{
-    this->clear();
-    this->agent = agent;
-    make_constraints(cons);
+Path SIPP::find_path(Agent const &agent, const Map &map,
+                     std::list<Constraint> const &cons,
+                     TRDConstraintSet const &trds,
+                     Heuristic &h_values,
+                     double ub) {
+  this->clear();
+  this->agent = agent;
+  trd_constraints = std::move(trds);
+  make_constraints(cons);
 
-    static std::vector<Node> starts, goals; starts.clear(); goals.clear();
-    static std::vector<Path> parts, results, new_results; parts.clear(); results.clear(); new_results.clear();
-    Path result;
-    int expanded(0);
-    if(!landmarks.empty())
-    {
-        for(unsigned int i = 0; i <= landmarks.size(); i++)
+  static std::vector<Node> starts, goals;
+  starts.clear();
+  goals.clear();
+  static std::vector<Path> parts, results, new_results;
+  parts.clear();
+  results.clear();
+  new_results.clear();
+  Path result;
+  int expanded(0);
+  if (!landmarks.empty()) {
+    for (unsigned int i = 0; i <= landmarks.size(); i++) {
+      if (i == 0) {
+        get_endpoints(agent.start_id, agent.start_i, agent.start_j, 0,
+                      CN_INFINITY, starts, true); // first endpoint
+        get_endpoints(landmarks[i].id1, map.get_i(landmarks[i].id1),
+                      map.get_j(landmarks[i].id1), landmarks[i].t1,
+                      landmarks[i].t2, goals);
+      } else {
+        starts.clear();
+        for (auto p : results) {
+          starts.push_back(p.nodes.back());
+        }
+        if (i == landmarks.size()) // Final goal
         {
-            if(i == 0)
-            {
-                get_endpoints(agent.start_id, agent.start_i, agent.start_j, 0, CN_INFINITY, starts, true); // first endpoint
-                get_endpoints(landmarks[i].id1, map.get_i(landmarks[i].id1), map.get_j(landmarks[i].id1), landmarks[i].t1, landmarks[i].t2, goals);
+          get_endpoints(agent.goal_id, agent.goal_i, agent.goal_j, 0,
+                        CN_INFINITY, goals, false, true);
+          for (auto &g : goals) {
+            g.interval.second = ub;
+          }
+        } else {
+          get_endpoints(landmarks[i].id1, map.get_i(landmarks[i].id1),
+                        map.get_j(landmarks[i].id1), landmarks[i].t1,
+                        landmarks[i].t2, goals);
+        }
+      }
+      if (goals.empty()) {
+        return Path();
+      }
+      parts = find_partial_path(starts, goals, map, h_values,
+                                goals.back().interval.second);
+      expanded += int(close.size());
+      new_results.clear();
+      if (i == 0) {
+        for (unsigned int k = 0; k < parts.size(); k++) {
+          if (parts[k].nodes.empty())
+            continue;
+          new_results.push_back(parts[k]);
+        }
+      }
+      for (unsigned int k = 0; k < parts.size(); k++) {
+        for (unsigned int j = 0; j < results.size(); j++) {
+          if (parts[k].nodes.empty()) {
+            continue;
+          }
+          if (fabs(parts[k].nodes[0].interval.first -
+                   results[j].nodes.back().interval.first) < CN_EPSILON &&
+              fabs(parts[k].nodes[0].interval.second -
+                   results[j].nodes.back().interval.second) < CN_EPSILON) {
+            new_results.push_back(results[j]);
+            append(new_results.back(), parts[k]);
+          }
+        }
+      }
+      results = new_results;
+      if (results.empty()) {
+        return Path();
+      }
+      if (i < landmarks.size()) {
+        starts.clear();
+        for (auto p : results) {
+          starts.push_back(p.nodes.back());
+        }
+        double offset = sqrt(
+            pow(map.get_i(landmarks[i].id1) - map.get_i(landmarks[i].id2), 2) +
+            pow(map.get_j(landmarks[i].id1) - map.get_j(landmarks[i].id2), 2));
+        get_endpoints(landmarks[i].id2, map.get_i(landmarks[i].id2),
+                      map.get_j(landmarks[i].id2), landmarks[i].t1 + offset,
+                      landmarks[i].t2 + offset, goals);
+        if (goals.empty()) {
+          return Path();
+        }
+        new_results.clear();
+        for (unsigned int k = 0; k < goals.size(); k++) {
+          double best_g(CN_INFINITY);
+          int best_start_id = -1;
+          for (unsigned int j = 0; j < starts.size(); j++) {
+            double g = check_endpoint(starts[j], goals[k]);
+            if (g < best_g) {
+              best_start_id = j;
+              best_g = g;
             }
-            else
-            {
-                starts.clear();
-                for(auto p:results)
-                {
-                    starts.push_back(p.nodes.back());
+          }
+          if (best_start_id >= 0) {
+            goals[k].g = best_g;
+            if (collision_intervals[goals[k].id].empty()) {
+              goals[k].interval.second = CN_INFINITY;
+            } else {
+              for (auto c : collision_intervals[goals[k].id]) {
+                if (goals[k].g < c.first) {
+                  goals[k].interval.second = c.first;
+                  break;
                 }
-                if(i == landmarks.size()) // Final goal
-                {
-                    get_endpoints(agent.goal_id, agent.goal_i, agent.goal_j, 0, CN_INFINITY, goals, false, true);
-                    for(auto& g:goals){
-                        g.interval.second = ub;
-                    }
-                }
-                else
-                {
-                    get_endpoints(landmarks[i].id1, map.get_i(landmarks[i].id1), map.get_j(landmarks[i].id1), landmarks[i].t1, landmarks[i].t2, goals);
-                }
+              }
             }
-            if(goals.empty())
-            {
-                return Path();
+            new_results.push_back(results[best_start_id]);
+            if (goals[k].g - starts[best_start_id].g > offset + CN_EPSILON) {
+              new_results.back().nodes.push_back(
+                  new_results.back().nodes.back());
+              new_results.back().nodes.back().g = goals[k].g - offset;
             }
-            parts = find_partial_path(starts, goals, map, h_values, goals.back().interval.second);
-            expanded += int(close.size());
-            new_results.clear();
-            if(i == 0)
-            {
-                for(unsigned int k = 0; k < parts.size(); k++)
-                {
-                    if(parts[k].nodes.empty())
-                        continue;
-                    new_results.push_back(parts[k]);
-                }
-            }
-            for(unsigned int k = 0; k < parts.size(); k++)
-            {
-                for (unsigned int j = 0; j < results.size(); j++)
-                {
-                    if (parts[k].nodes.empty())
-                    {
-                        continue;
-                    }
-                    if (fabs(parts[k].nodes[0].interval.first - results[j].nodes.back().interval.first) < CN_EPSILON && fabs(parts[k].nodes[0].interval.second - results[j].nodes.back().interval.second) < CN_EPSILON)
-                    {
-                        new_results.push_back(results[j]);
-                        append(new_results.back(), parts[k]);
-                    }
-                }
-            }
-            results = new_results;
-            if(results.empty())
-            {
-                return Path();
-            }
-            if(i < landmarks.size())
-            {
-                starts.clear();
-                for(auto p:results)
-                {
-                    starts.push_back(p.nodes.back());
-                }
-                double offset = sqrt(pow(map.get_i(landmarks[i].id1) - map.get_i(landmarks[i].id2), 2) + pow(map.get_j(landmarks[i].id1) - map.get_j(landmarks[i].id2), 2));
-                get_endpoints(landmarks[i].id2, map.get_i(landmarks[i].id2), map.get_j(landmarks[i].id2), landmarks[i].t1 + offset, landmarks[i].t2 + offset, goals);
-                if(goals.empty())
-                {
-                    return Path();
-                }
-                new_results.clear();
-                for(unsigned int k = 0; k < goals.size(); k++)
-                {
-                    double best_g(CN_INFINITY);
-                    int best_start_id = -1;
-                    for(unsigned int j = 0; j < starts.size(); j++)
-                    {
-                        double g = check_endpoint(starts[j], goals[k]);
-                        if(g < best_g)
-                        {
-                            best_start_id = j;
-                            best_g = g;
-                        }
-                    }
-                    if(best_start_id >= 0)
-                    {
-                        goals[k].g = best_g;
-                        if(collision_intervals[goals[k].id].empty())
-                        {
-                            goals[k].interval.second = CN_INFINITY;
-                        }
-                        else
-                        {
-                            for(auto c:collision_intervals[goals[k].id])
-                            {
-                                if(goals[k].g < c.first)
-                                {
-                                    goals[k].interval.second = c.first;
-                                    break;
-                                }
-                            }
-                        }
-                        new_results.push_back(results[best_start_id]);
-                        if(goals[k].g - starts[best_start_id].g > offset + CN_EPSILON)
-                        {
-                            new_results.back().nodes.push_back(new_results.back().nodes.back());
-                            new_results.back().nodes.back().g = goals[k].g - offset;
-                        }
-                        new_results.back().nodes.push_back(goals[k]);
-                    }
-                }
+            new_results.back().nodes.push_back(goals[k]);
+          }
+        }
 
-                results = new_results;
-                if(results.empty())
-                    return Path();
-            }
-        }
-        result = results[0];
+        results = new_results;
+        if (results.empty())
+          return Path();
+      }
     }
-    else
-    {
-        get_endpoints(agent.start_id, agent.start_i, agent.start_j, 0, CN_INFINITY, starts, true);
-        get_endpoints(agent.goal_id, agent.goal_i, agent.goal_j, 0, CN_INFINITY, goals, false, true);
-        parts = find_partial_path(starts, goals, map, h_values);
-        expanded = int(close.size());
-        if(parts[0].cost < 0){
-            return Path();
-        }
-        result = parts[0];
+    result = results[0];
+  } else {
+    get_endpoints(agent.start_id, agent.start_i, agent.start_j, 0, CN_INFINITY,
+                  starts, true);
+    get_endpoints(agent.goal_id, agent.goal_i, agent.goal_j, 0, CN_INFINITY,
+                  goals, false, true);
+    parts = find_partial_path(starts, goals, map, h_values);
+    expanded = int(close.size());
+    if (parts[0].cost < 0) {
+      return Path();
     }
-    result.nodes.shrink_to_fit();
-    result.cost = result.nodes.back().g;
-    result.agentID = agent.id;
-    result.expanded = expanded;
-    return result;
+    result = parts[0];
+  }
+  result.nodes.shrink_to_fit();
+  result.cost = result.nodes.back().g;
+  result.agentID = agent.id;
+  result.expanded = expanded;
+  return result;
 }

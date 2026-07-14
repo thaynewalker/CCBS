@@ -6,6 +6,7 @@
 #define CN_USE_DS        0 //1 - true, 0 - false
 #define CN_USE_BC        0 //1 - true, 0 - false
 #define CN_USE_BP        1 //1 - true, 0 - false
+#define CN_USE_TRDP      0 //1 - true, 0 - false
 #define CN_TIMELIMIT     30 // in seconds
 #define CN_AGENT_SIZE    .25 //sqrt(2.0)/4.0 //radius; only values in range (0; 0.5] are supported
 #define CN_CONNECTEDNESS 2 // possible variants 2,3,4,5

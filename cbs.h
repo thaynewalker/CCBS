@@ -17,6 +17,7 @@ public:
     Solution find_solution(const Map &map, const Task &task, const Config &cfg);
     bool init_root(const Map &map, const Task &task);
     void get_constraints(CBS_Node *node, int agent_id, std::list<Constraint>& constraints, double& ub);
+    void get_trd_constraints(CBS_Node *node, int agent_id, TRDConstraintSet &constraints) const;
     //std::list<Constraint> merge_constraints(std::list<Constraint> constraints);
     bool validate_constraints(std::list<Constraint> constraints, int agent);
     bool check_positive_constraints(std::list<Constraint> constraints, Constraint constraint);
@@ -43,6 +44,11 @@ public:
                                     std::vector<std::pair<unsigned, Move>> &cc1,
                                     std::vector<std::pair<unsigned, Move>> &cc2,
                                     std::list<Conflict> const &conflicts) const;
+    bool find_multi_agent_loops(TRDConflictSet &trds,
+                                std::vector<sPath> paths) const;
+    bool find_multi_agent_wait(std::list<Interval> &ivls,
+                               std::vector<sPath> paths) const;
+
     CBS_Tree tree;
     SIPP planner;
     Solution solution;

@@ -79,6 +79,30 @@ void Config::getConfig(const char *fileName)
         }
     }
 
+    element = algorithm->FirstChildElement("use_trdp");
+    if (!element)
+    {
+        std::cout << "Error! No 'use_trdp' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_USE_BP<<"'."<<std::endl;
+        use_trdp = CN_USE_TRDP;
+    }
+    else
+    {
+        std::string value = element->GetText();
+        if(value.compare("true") == 0 || value.compare("1") == 0)
+        {
+            use_trdp = true;
+        }
+        else if(value.compare("false") == 0 || value.compare("0") == 0)
+        {
+            use_trdp = false;
+        }
+        else
+        {
+            std::cout << "Error! Wrong 'use_trdp' element found inside '"<<CNS_TAG_ALGORITHM<<"' section. Defaulting to '"<<CN_USE_BP<<"'."<<std::endl;
+            use_trdp = CN_USE_TRDP;
+        }
+    }
+
     element = algorithm->FirstChildElement("use_bypass");
     if (!element)
     {

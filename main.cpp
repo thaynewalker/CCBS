@@ -43,33 +43,40 @@ int main(int argc, const char *argv[])
         //if(solution.found && new_conflicts.size())std::cout << "INVALID: There are " << new_conflicts.size() << " conflicts\n";
         //XML_logger logger;
         auto found = solution.found?"true":"false";
-        //std::cout << "Agents: " << solution.paths.size()
-                  //<< "\nSoulution found: " << found
-                  //<< "\nRuntime: " << solution.time.count()
-                  //<< "\nMakespan: " << solution.makespan
-                  //<< "\nFlowtime: " << solution.flowtime
-                  //<< "\nInitial Cost: " << solution.init_cost
-                  //<< "\nDisjoint Splits: " << solution.dj_used
-                  //<< "\nBypasses: " << solution.bp_used
-                  //<< "\nBicliques: " << solution.bc_used
-                  //<< "\nCollision Checking Time: " << solution.check_time
-                  //<< "\nHL expanded: " << solution.high_level_expanded
-                  //<< "\nLL searches: " << solution.low_level_expansions
-                  //<< "\nLL expanded(avg): " << solution.low_level_expanded << std::endl;
+        std::cout << "Agents,"
+                  << "Soulution found,"
+                  << "Runtime,"
+                  << "Makespan,"
+                  << "Flowtime,"
+                  << "HL expanded,"
+                  << "LL searches,"
+                  << "LL expanded(avg),"
+                  << "Initial Cost,"
+                  << "Disjoint Splits,"
+                  << "Bypasses,"
+                  << "Bicliques,"
+                  << "Collision Checking Time,"
+                  << "extra bc used,"
+                  << "TRD found,"
+                  << "TRDP bypassed"
+                  << std::endl;
         std::cout << solution.paths.size()
                   << ',' << found
                   << ',' << solution.time.count()
                   << ',' << solution.makespan
                   << ',' << solution.flowtime
+                  << ',' << solution.high_level_expanded
+                  << ',' << solution.low_level_expansions
+                  << ',' << solution.low_level_expanded
                   << ',' << solution.init_cost
                   << ',' << solution.dj_used
                   << ',' << solution.bp_used
                   << ',' << solution.bc_used
                   << ',' << solution.check_time
-                  << ',' << solution.high_level_expanded
-                  << ',' << solution.low_level_expansions
-                  << ',' << solution.low_level_expanded
-                  << ',' << solution.bc_third_party_used << std::endl;
+                  << ',' << solution.bc_third_party_used
+                  << ',' << solution.loops_found
+                  << ',' << solution.loop_bypasses
+                  << std::endl;
 
         /*std::cerr << "p=[\n";
         for(auto const& s:solution.paths){
